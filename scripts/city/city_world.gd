@@ -1,0 +1,741 @@
+class_name CityWorld
+extends Node3D
+
+## Stylized low-poly 3D Neon Nexus city environment, interactive 48-plot grid,
+## animated neon traffic, dynamic day/night lighting, and holographic placement preview.
+
+@export var demo_city_mode: bool = false
+
+var camera_rig: CityCamera
+
+var _env_node: WorldEnvironment
+var _sun_light: DirectionalLight3D
+var _central_crystal: Node3D
+var _plots_root: Node3D
+var _buildings_root: Node3D
+var _traffic_root: Node3D
+var _ghost_root: Node3D
+
+var _plot_visuals: Dictionary = {} # plot_id -> {pad_mesh, frame_mesh, body, label}
+var _building_nodes: Dictionary = {} # plot_id -> BuildingInstance
+var _cars: Array[Dictionary] = []
+
+var _hovered_plot_id: String = ""
+var _ghost_node: Node3D = null
+var _ghost_business_id: String = ""
+var _last_ghost_valid: bool = false
+var _pulse_time: float = 0.0
+
+
+func _ready() -> void:
+	_setup_lighting_and_sky()
+	_build_city_environment()
+	_spawn_traffic()
+
+	_plots_root = Node3D.new()
+	_plots_root.name = "Plots"
+	add_child(_plots_root)
+
+	_buildings_root = Node3D.new()
+	_buildings_root.name = "Buildings"
+	add_child(_buildings_root)
+
+	_ghost_root = Node3D.new()
+	_ghost_root.name = "PlacementGhostRoot"
+	add_child(_ghost_root)
+
+	camera_rig = get_node_or_null("CityCamera") as CityCamera
+	if camera_rig == null:
+		camera_rig = CityCamera.new()
+		camera_rig.name = "CityCamera"
+		camera_rig.menu_orbit_mode = demo_city_mode
+		add_child(camera_rig)
+
+	if demo_city_mode:
+		_populate_demo_skyline()
+		_update_day_night_lighting(20.5) # Iconic synthwave neon dusk for Main Menu!
+		return
+
+	_create_interactive_plots()
+	_sync_all_buildings_from_state(false)
+	_refresh_all_plot_visuals()
+	_connect_signals()
+	_update_day_night_lighting(GameState.hour)
+
+
+func _connect_signals() -> void:
+	GameState.plot_purchased.connect(func(_pid: String): _refresh_all_plot_visuals())
+	GameState.district_unlocked.connect(func(_did: String): _refresh_all_plot_visuals())
+	GameState.building_constructed.connect(_on_building_constructed)
+	GameState.building_upgraded.connect(_on_building_upgraded)
+	GameState.building_demolished.connect(_on_building_demolished)
+	GameState.selection_changed.connect(func(_pid: String): _refresh_all_plot_visuals())
+	GameState.placement_mode_changed.connect(_on_placement_mode_changed)
+	GameState.floating_cash_requested.connect(_on_floating_cash_requested)
+	GameState.economy_updated.connect(_on_economy_updated)
+	GameState.time_updated.connect(func(_d: int, h: float): _update_day_night_lighting(h))
+	GameState.game_loaded.connect(_on_state_rebuilt)
+	GameState.game_reset.connect(_on_state_rebuilt)
+	AudioManager.settings_changed.connect(func(): _update_day_night_lighting(GameState.hour))
+
+
+func _on_state_rebuilt() -> void:
+	_sync_all_buildings_from_state(false)
+	_refresh_all_plot_visuals()
+	_clear_ghost()
+	_update_day_night_lighting(GameState.hour)
+
+
+func _setup_lighting_and_sky() -> void:
+	_env_node = WorldEnvironment.new()
+	_env_node.name = "WorldEnvironment"
+	var env := Environment.new()
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.07, 0.14, 0.28)
+	sky_mat.sky_horizon_color = Color(0.24, 0.38, 0.58)
+	sky_mat.ground_bottom_color = Color(0.03, 0.06, 0.12)
+	sky_mat.ground_horizon_color = Color(0.10, 0.18, 0.30)
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.45, 0.56, 0.72)
+	env.ambient_light_energy = 0.65
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.glow_enabled = true
+	env.glow_intensity = 0.28
+	env.glow_bloom = 0.08
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.10, 0.18, 0.32)
+	env.fog_density = 0.0022
+	_env_node.environment = env
+	add_child(_env_node)
+
+	_sun_light = DirectionalLight3D.new()
+	_sun_light.name = "SunLight"
+	_sun_light.shadow_enabled = true
+	_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	_sun_light.directional_shadow_max_distance = 135.0
+	_sun_light.light_energy = 1.15
+	_sun_light.light_color = Color(1.0, 0.95, 0.88)
+	_sun_light.rotation_degrees = Vector3(-48.0, -34.0, 0.0)
+	add_child(_sun_light)
+
+
+func _update_day_night_lighting(hour: float) -> void:
+	if _sun_light == null or _env_node == null:
+		return
+	var env: Environment = _env_node.environment
+	var sky_mat := env.sky.sky_material as ProceduralSkyMaterial
+	var eff_hour: float = hour if (demo_city_mode or AudioManager.day_night_enabled) else 14.0
+
+	# Smooth daylight factor: 0 at midnight, 1 at midday, vibrant synthwave dusk around 18-20h
+	var day_curve: float = clampf(sin(((eff_hour - 6.0) / 24.0) * TAU) * 0.5 + 0.5, 0.0, 1.0)
+	var dusk_factor: float = clampf(1.0 - absf(eff_hour - 18.5) / 2.8, 0.0, 1.0) + clampf(1.0 - absf(eff_hour - 6.5) / 2.2, 0.0, 1.0)
+	dusk_factor = clampf(dusk_factor, 0.0, 1.0)
+
+	var night_top := Color(0.03, 0.05, 0.13)
+	var day_top := Color(0.16, 0.42, 0.72)
+	var dusk_top := Color(0.16, 0.12, 0.34)
+
+	var night_hor := Color(0.08, 0.14, 0.28)
+	var day_hor := Color(0.56, 0.76, 0.92)
+	var dusk_hor := Color(0.86, 0.36, 0.54)
+
+	if sky_mat != null:
+		sky_mat.sky_top_color = night_top.lerp(day_top, day_curve).lerp(dusk_top, dusk_factor * 0.65)
+		sky_mat.sky_horizon_color = night_hor.lerp(day_hor, day_curve).lerp(dusk_hor, dusk_factor * 0.75)
+		sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.45)
+
+	env.ambient_light_color = Color(0.32, 0.42, 0.66).lerp(Color(0.64, 0.72, 0.82), day_curve).lerp(Color(0.66, 0.42, 0.60), dusk_factor * 0.45)
+	env.ambient_light_energy = lerpf(0.65, 0.84, day_curve)
+	env.fog_light_color = sky_mat.sky_horizon_color.darkened(0.25) if sky_mat != null else Color(0.1, 0.16, 0.28)
+
+	var sun_col: Color = Color(0.52, 0.68, 0.98).lerp(Color(1.0, 0.96, 0.90), day_curve).lerp(Color(1.0, 0.60, 0.44), dusk_factor * 0.7)
+	_sun_light.light_color = sun_col
+	_sun_light.light_energy = lerpf(0.62, 1.34, day_curve)
+	var sun_pitch: float = lerpf(-32.0, -56.0, day_curve)
+	var sun_yaw: float = lerpf(-80.0, 35.0, clampf((eff_hour - 6.0) / 14.0, 0.0, 1.0))
+	_sun_light.rotation_degrees = Vector3(sun_pitch, sun_yaw, 0.0)
+
+
+func _make_box_mesh(parent: Node3D, size: Vector3, pos: Vector3, color: Color, roughness: float = 0.75, metallic: float = 0.08, emit: Color = Color.BLACK, emit_energy: float = 0.0, shadows: bool = false) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mi.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = roughness
+	mat.metallic = metallic
+	if emit_energy > 0.01:
+		mat.emission_enabled = true
+		mat.emission = emit
+		mat.emission_energy_multiplier = emit_energy
+	mi.material_override = mat
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+func _build_city_environment() -> void:
+	var env_root := Node3D.new()
+	env_root.name = "CityGeometry"
+	add_child(env_root)
+
+	# 1. Surrounding Deep Neon Bay Water
+	_make_box_mesh(env_root, Vector3(320.0, 0.5, 320.0), Vector3(0.0, -1.65, 0.0), Color(0.03, 0.09, 0.18), 0.16, 0.55)
+
+	# 2. Raised City Island Foundation Deck
+	_make_box_mesh(env_root, Vector3(96.0, 1.6, 80.0), Vector3(0.0, -0.82, 0.0), Color(0.10, 0.13, 0.20), 0.82, 0.12)
+	# Glowing Seawall Perimeter Trim
+	_make_box_mesh(env_root, Vector3(96.5, 0.16, 0.35), Vector3(0.0, -0.05, 40.0), Color(0.0, 0.85, 0.95), 0.2, 0.1, Color(0.0, 0.85, 0.95), 1.4)
+	_make_box_mesh(env_root, Vector3(96.5, 0.16, 0.35), Vector3(0.0, -0.05, -40.0), Color(0.0, 0.85, 0.95), 0.2, 0.1, Color(0.0, 0.85, 0.95), 1.4)
+	_make_box_mesh(env_root, Vector3(0.35, 0.16, 80.5), Vector3(48.0, -0.05, 0.0), Color(0.0, 0.85, 0.95), 0.2, 0.1, Color(0.0, 0.85, 0.95), 1.4)
+	_make_box_mesh(env_root, Vector3(0.35, 0.16, 80.5), Vector3(-48.0, -0.05, 0.0), Color(0.0, 0.85, 0.95), 0.2, 0.1, Color(0.0, 0.85, 0.95), 1.4)
+
+	# 3. Subtle District Base Tinting Pads (Quadrants)
+	_make_box_mesh(env_root, Vector3(41.0, 0.06, 33.5), Vector3(-24.5, -0.01, 20.75), Color(0.11, 0.16, 0.23), 0.85) # Neon Quarter
+	_make_box_mesh(env_root, Vector3(41.0, 0.06, 33.5), Vector3(-24.5, -0.01, -20.75), Color(0.14, 0.14, 0.19), 0.85) # Harbor Industrial
+	_make_box_mesh(env_root, Vector3(41.0, 0.06, 33.5), Vector3(24.5, -0.01, 20.75), Color(0.14, 0.12, 0.22), 0.85) # Midtown Plaza
+	_make_box_mesh(env_root, Vector3(41.0, 0.06, 33.5), Vector3(24.5, -0.01, -20.75), Color(0.10, 0.14, 0.24), 0.85) # Apex Tech Spire
+
+	# 4. Grand Asphalt Boulevards (X=0, Z=0) & Secondary District Streets
+	var road_col := Color(0.06, 0.07, 0.10)
+	_make_box_mesh(env_root, Vector3(7.6, 0.08, 78.0), Vector3(0.0, 0.0, 0.0), road_col, 0.90)
+	_make_box_mesh(env_root, Vector3(94.0, 0.08, 7.6), Vector3(0.0, 0.0, 0.0), road_col, 0.90)
+	# Secondary cross streets between city blocks
+	for sx in [-23.25, 23.25]:
+		_make_box_mesh(env_root, Vector3(3.8, 0.07, 75.0), Vector3(sx, 0.0, 0.0), road_col, 0.90)
+	for sz in [-23.25, 23.25]:
+		_make_box_mesh(env_root, Vector3(90.0, 0.07, 3.8), Vector3(0.0, 0.0, sz), road_col, 0.90)
+
+	# Glowing Lane Center Strips along Main Boulevards
+	for i in range(-9, 10):
+		if abs(i) <= 1:
+			continue
+		_make_box_mesh(env_root, Vector3(0.16, 0.09, 2.2), Vector3(0.0, 0.01, float(i) * 4.0), Color(0.0, 0.88, 1.0), 0.2, 0.0, Color(0.0, 0.88, 1.0), 1.6)
+		_make_box_mesh(env_root, Vector3(2.2, 0.09, 0.16), Vector3(float(i) * 4.6, 0.01, 0.0), Color(0.95, 0.35, 0.88), 0.2, 0.0, Color(0.95, 0.35, 0.88), 1.6)
+
+	# 5. Central Neon Nexus Plaza Monument at (0, 0, 0)
+	var plaza := Node3D.new()
+	plaza.name = "CentralPlaza"
+	env_root.add_child(plaza)
+	var ped := MeshInstance3D.new()
+	var ped_mesh := CylinderMesh.new()
+	ped_mesh.top_radius = 3.2
+	ped_mesh.bottom_radius = 3.6
+	ped_mesh.height = 0.45
+	ped_mesh.radial_segments = 16
+	ped.mesh = ped_mesh
+	var ped_mat := StandardMaterial3D.new()
+	ped_mat.albedo_color = Color(0.12, 0.16, 0.24)
+	ped_mat.metallic = 0.3
+	ped_mat.roughness = 0.4
+	ped.material_override = ped_mat
+	ped.position = Vector3(0.0, 0.22, 0.0)
+	plaza.add_child(ped)
+
+	var ring := MeshInstance3D.new()
+	var r_mesh := TorusMesh.new()
+	r_mesh.inner_radius = 2.75
+	r_mesh.outer_radius = 3.0
+	ring.mesh = r_mesh
+	var r_mat := StandardMaterial3D.new()
+	r_mat.albedo_color = Color(0.0, 0.92, 1.0)
+	r_mat.emission_enabled = true
+	r_mat.emission = Color(0.0, 0.92, 1.0)
+	r_mat.emission_energy_multiplier = 2.4
+	ring.material_override = r_mat
+	ring.position = Vector3(0.0, 0.48, 0.0)
+	plaza.add_child(ring)
+
+	_central_crystal = Node3D.new()
+	_central_crystal.name = "NexusCrystal"
+	_central_crystal.position = Vector3(0.0, 2.7, 0.0)
+	plaza.add_child(_central_crystal)
+	var cry := _make_box_mesh(_central_crystal, Vector3(1.15, 2.1, 1.15), Vector3.ZERO, Color(0.0, 0.95, 1.0), 0.15, 0.3, Color(0.1, 0.85, 1.0), 2.2)
+	cry.rotation_degrees = Vector3(18.0, 45.0, 18.0)
+
+	# 6. Stylized Streetlamps & Modern Trees along the Grand Boulevards
+	for offset in [-34.0, -13.0, 13.0, 34.0]:
+		_spawn_streetlamp(env_root, Vector3(4.3, 0.0, offset), Color(0.0, 0.9, 1.0))
+		_spawn_streetlamp(env_root, Vector3(-4.3, 0.0, offset), Color(0.0, 0.9, 1.0))
+		_spawn_streetlamp(env_root, Vector3(offset, 0.0, 4.3), Color(0.96, 0.35, 0.85))
+		_spawn_streetlamp(env_root, Vector3(offset, 0.0, -4.3), Color(0.96, 0.35, 0.85))
+
+	for tx in [-43.5, 43.5]:
+		for tz in [-30.0, -14.0, 14.0, 30.0]:
+			_spawn_stylized_tree(env_root, Vector3(tx, 0.0, tz))
+
+	# 7. District Floating Name Labels in World Space
+	_add_district_marker(env_root, "NEON QUARTER", Vector3(-23.0, 0.35, 36.2), Color(0.0, 0.92, 1.0))
+	_add_district_marker(env_root, "HARBOR INDUSTRIAL", Vector3(-23.0, 0.35, -36.2), Color(0.98, 0.76, 0.20))
+	_add_district_marker(env_root, "MIDTOWN PLAZA", Vector3(23.0, 0.35, 36.2), Color(0.96, 0.32, 0.86))
+	_add_district_marker(env_root, "APEX TECH SPIRE", Vector3(23.0, 0.35, -36.2), Color(0.32, 0.72, 1.0))
+
+	# 8. Distant Low-Poly Metropolis Skyline Backdrop across the water
+	_build_distant_skyline(env_root)
+
+
+func _spawn_streetlamp(parent: Node3D, pos: Vector3, glow_color: Color) -> void:
+	_make_box_mesh(parent, Vector3(0.16, 2.8, 0.16), pos + Vector3(0.0, 1.4, 0.0), Color(0.18, 0.22, 0.30), 0.5, 0.4)
+	_make_box_mesh(parent, Vector3(0.45, 0.16, 0.45), pos + Vector3(0.0, 2.85, 0.0), glow_color, 0.2, 0.0, glow_color, 2.2)
+
+
+func _spawn_stylized_tree(parent: Node3D, pos: Vector3) -> void:
+	_make_box_mesh(parent, Vector3(1.1, 0.35, 1.1), pos + Vector3(0.0, 0.18, 0.0), Color(0.16, 0.20, 0.26), 0.7)
+	_make_box_mesh(parent, Vector3(0.28, 1.2, 0.28), pos + Vector3(0.0, 0.8, 0.0), Color(0.32, 0.22, 0.16), 0.9)
+	var crown := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.95
+	sm.height = 1.9
+	sm.radial_segments = 8
+	sm.rings = 5
+	crown.mesh = sm
+	var cmat := StandardMaterial3D.new()
+	cmat.albedo_color = Color(0.14, 0.54, 0.42)
+	cmat.roughness = 0.75
+	crown.material_override = cmat
+	crown.position = pos + Vector3(0.0, 2.0, 0.0)
+	parent.add_child(crown)
+
+
+func _add_district_marker(parent: Node3D, text: String, pos: Vector3, col: Color) -> void:
+	var lbl := Label3D.new()
+	lbl.text = text
+	lbl.position = pos
+	lbl.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	lbl.font_size = 76
+	lbl.pixel_size = 0.028
+	lbl.modulate = col
+	lbl.outline_size = 8
+	lbl.outline_modulate = Color(0.02, 0.04, 0.09, 0.9)
+	parent.add_child(lbl)
+
+
+func _build_distant_skyline(parent: Node3D) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 42077
+	var colors: Array[Color] = [
+		Color(0.0, 0.85, 0.98),
+		Color(0.95, 0.30, 0.85),
+		Color(0.98, 0.78, 0.22),
+		Color(0.28, 0.65, 1.0),
+	]
+	for i in range(44):
+		var angle: float = (float(i) / 44.0) * TAU + rng.randf_range(-0.04, 0.04)
+		var dist: float = rng.randf_range(76.0, 108.0)
+		var pos := Vector3(cos(angle) * dist, -1.5, sin(angle) * dist)
+		var w: float = rng.randf_range(4.5, 9.5)
+		var h: float = rng.randf_range(12.0, 38.0)
+		_make_box_mesh(parent, Vector3(w, h, w), pos + Vector3(0.0, h * 0.5, 0.0), Color(0.06, 0.09, 0.16), 0.7, 0.2)
+		var nc: Color = colors[i % colors.size()]
+		_make_box_mesh(parent, Vector3(w + 0.12, 0.35, w + 0.12), pos + Vector3(0.0, h - 0.6, 0.0), nc, 0.2, 0.0, nc, 1.7)
+
+
+func _spawn_traffic() -> void:
+	_traffic_root = Node3D.new()
+	_traffic_root.name = "NeonTraffic"
+	add_child(_traffic_root)
+
+	var lanes: Array[Dictionary] = [
+		{"axis": "z", "lane_pos": 1.6, "dir": 1.0, "color": Color(0.0, 0.92, 1.0)},
+		{"axis": "z", "lane_pos": -1.6, "dir": -1.0, "color": Color(0.98, 0.32, 0.82)},
+		{"axis": "x", "lane_pos": 1.6, "dir": 1.0, "color": Color(1.0, 0.78, 0.22)},
+		{"axis": "x", "lane_pos": -1.6, "dir": -1.0, "color": Color(0.24, 0.96, 0.64)},
+	]
+	for lane in lanes:
+		for c in range(3):
+			var car := Node3D.new()
+			var col: Color = lane["color"]
+			_make_box_mesh(car, Vector3(0.75, 0.34, 1.45), Vector3(0.0, 0.28, 0.0), Color(0.14, 0.18, 0.26), 0.35, 0.45)
+			_make_box_mesh(car, Vector3(0.62, 0.12, 1.48), Vector3(0.0, 0.34, 0.0), col, 0.2, 0.0, col, 2.2)
+			if lane["axis"] == "x":
+				car.rotation_degrees = Vector3(0.0, 90.0 if lane["dir"] > 0 else -90.0, 0.0)
+			else:
+				car.rotation_degrees = Vector3(0.0, 0.0 if lane["dir"] > 0 else 180.0, 0.0)
+			_traffic_root.add_child(car)
+			var start_t: float = -34.0 + float(c) * 24.0 + randf_range(-3.0, 3.0)
+			_cars.append({
+				"node": car,
+				"axis": lane["axis"],
+				"lane_pos": float(lane["lane_pos"]),
+				"dir": float(lane["dir"]),
+				"t": start_t,
+				"speed": randf_range(7.5, 11.5),
+			})
+
+
+func _create_interactive_plots() -> void:
+	for pid in GameState.plots:
+		var p: Dictionary = GameState.plots[pid]
+		var pos: Vector3 = p["position"]
+		var holder := Node3D.new()
+		holder.name = "Plot_" + pid
+		holder.position = pos
+		_plots_root.add_child(holder)
+
+		# Ground pad visual
+		var pad := MeshInstance3D.new()
+		var pmesh := BoxMesh.new()
+		pmesh.size = Vector3(6.8, 0.14, 6.8)
+		pad.mesh = pmesh
+		var pmat := StandardMaterial3D.new()
+		pmat.albedo_color = Color(0.14, 0.20, 0.28)
+		pmat.roughness = 0.72
+		pad.material_override = pmat
+		pad.position = Vector3(0.0, 0.07, 0.0)
+		holder.add_child(pad)
+
+		# Glowing perimeter border frame (4 thin strips)
+		var frame_root := Node3D.new()
+		frame_root.name = "Frame"
+		holder.add_child(frame_root)
+		var fmat := StandardMaterial3D.new()
+		fmat.albedo_color = Color(0.0, 0.9, 1.0, 0.75)
+		fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fmat.emission_enabled = true
+		fmat.emission = Color(0.0, 0.9, 1.0)
+		fmat.emission_energy_multiplier = 1.4
+		var strips: Array[Dictionary] = [
+			{"s": Vector3(6.95, 0.18, 0.16), "p": Vector3(0.0, 0.12, 3.42)},
+			{"s": Vector3(6.95, 0.18, 0.16), "p": Vector3(0.0, 0.12, -3.42)},
+			{"s": Vector3(0.16, 0.18, 6.95), "p": Vector3(3.42, 0.12, 0.0)},
+			{"s": Vector3(0.16, 0.18, 6.95), "p": Vector3(-3.42, 0.12, 0.0)},
+		]
+		for st in strips:
+			var smi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = st["s"]
+			smi.mesh = bm
+			smi.material_override = fmat
+			smi.position = st["p"]
+			frame_root.add_child(smi)
+
+		# Floating subtle plot tag for empty/purchasable plots
+		var lbl := Label3D.new()
+		lbl.name = "PlotTag"
+		lbl.position = Vector3(0.0, 0.55, 0.0)
+		lbl.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+		lbl.font_size = 38
+		lbl.pixel_size = 0.022
+		lbl.outline_size = 6
+		lbl.outline_modulate = Color(0.02, 0.04, 0.09, 0.9)
+		holder.add_child(lbl)
+
+		# Click collider
+		var body := StaticBody3D.new()
+		body.name = "PlotCollider"
+		body.set_meta("plot_id", pid)
+		var shape := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(7.0, 1.8, 7.0)
+		shape.shape = box
+		shape.position = Vector3(0.0, 0.85, 0.0)
+		body.add_child(shape)
+		holder.add_child(body)
+
+		_plot_visuals[pid] = {
+			"pad": pad,
+			"pad_mat": pmat,
+			"frame_mat": fmat,
+			"frame_root": frame_root,
+			"label": lbl,
+			"body": body,
+		}
+
+
+func _refresh_all_plot_visuals() -> void:
+	for pid in _plot_visuals:
+		_refresh_plot_visual(pid)
+
+
+func _refresh_plot_visual(pid: String) -> void:
+	if not _plot_visuals.has(pid) or not GameState.plots.has(pid):
+		return
+	var vis: Dictionary = _plot_visuals[pid]
+	var p: Dictionary = GameState.plots[pid]
+	var did: String = str(p["district_id"])
+	var dinfo: Dictionary = BusinessCatalog.get_district(did)
+	var dcol: Color = dinfo.get("color", Color.CYAN)
+
+	var pmat: StandardMaterial3D = vis["pad_mat"]
+	var fmat: StandardMaterial3D = vis["frame_mat"]
+	var lbl: Label3D = vis["label"]
+	var frame_root: Node3D = vis["frame_root"]
+
+	var is_selected: bool = (GameState.selected_plot_id == pid)
+	var is_hovered: bool = (_hovered_plot_id == pid)
+	var is_unlocked: bool = GameState.is_district_unlocked(did)
+	var is_owned: bool = bool(p["owned"])
+	var is_occupied: bool = GameState.buildings.has(pid)
+
+	if is_occupied:
+		pmat.albedo_color = Color(0.11, 0.14, 0.20)
+		pmat.emission_enabled = false
+		lbl.visible = false
+		if is_selected or is_hovered:
+			frame_root.visible = true
+			var hl: Color = Color(1.0, 0.92, 0.35) if is_selected else Color(0.4, 0.95, 1.0)
+			fmat.albedo_color = Color(hl.r, hl.g, hl.b, 0.95)
+			fmat.emission = hl
+			fmat.emission_energy_multiplier = 2.6 if is_selected else 1.8
+		else:
+			frame_root.visible = false
+	elif is_owned:
+		# Owned empty plot: bright inviting emerald-cyan ready to build!
+		pmat.albedo_color = Color(0.08, 0.28, 0.26)
+		pmat.emission_enabled = true
+		pmat.emission = Color(0.08, 0.75, 0.56)
+		pmat.emission_energy_multiplier = 0.55 if (is_selected or is_hovered) else 0.22
+		frame_root.visible = true
+		var ecol: Color = Color(1.0, 0.92, 0.35) if is_selected else Color(0.15, 0.98, 0.65)
+		fmat.albedo_color = Color(ecol.r, ecol.g, ecol.b, 0.92)
+		fmat.emission = ecol
+		fmat.emission_energy_multiplier = 2.6 if (is_selected or is_hovered) else 1.7
+		lbl.visible = true
+		lbl.text = "BUILD HERE"
+		lbl.modulate = Color(0.32, 1.0, 0.72)
+	elif is_unlocked:
+		# Available plot to buy in unlocked district
+		pmat.albedo_color = Color(0.13, 0.17, 0.24)
+		pmat.emission_enabled = false
+		frame_root.visible = true
+		var bcol: Color = Color(1.0, 0.92, 0.35) if is_selected else dcol
+		fmat.albedo_color = Color(bcol.r, bcol.g, bcol.b, 0.85 if is_hovered or is_selected else 0.38)
+		fmat.emission = bcol
+		fmat.emission_energy_multiplier = 2.0 if (is_hovered or is_selected) else 0.8
+		lbl.visible = true
+		lbl.text = FormatUtils.money(float(p["price"]))
+		lbl.modulate = Color(0.82, 0.90, 1.0, 0.82)
+	else:
+		# Locked district plot
+		pmat.albedo_color = Color(0.08, 0.09, 0.14)
+		pmat.emission_enabled = false
+		frame_root.visible = is_hovered or is_selected
+		fmat.albedo_color = Color(0.45, 0.48, 0.60, 0.5)
+		fmat.emission = Color(0.45, 0.48, 0.60)
+		fmat.emission_energy_multiplier = 0.8
+		lbl.visible = is_hovered or is_selected
+		lbl.text = "LOCKED"
+		lbl.modulate = Color(0.65, 0.68, 0.78, 0.75)
+
+
+func _sync_all_buildings_from_state(animate: bool) -> void:
+	for pid in _building_nodes:
+		if is_instance_valid(_building_nodes[pid]):
+			_building_nodes[pid].queue_free()
+	_building_nodes.clear()
+	for pid in GameState.buildings:
+		_spawn_building_node(pid, GameState.buildings[pid], animate)
+
+
+func _spawn_building_node(plot_id: String, bdata: Dictionary, animate: bool) -> void:
+	if not GameState.plots.has(plot_id):
+		return
+	var inst := BuildingInstance.new()
+	inst.position = GameState.plots[plot_id]["position"]
+	_buildings_root.add_child(inst)
+	inst.setup(plot_id, str(bdata["business_id"]), int(bdata["level"]), animate)
+	_building_nodes[plot_id] = inst
+
+
+func _on_building_constructed(plot_id: String, bdata: Dictionary) -> void:
+	if _building_nodes.has(plot_id) and is_instance_valid(_building_nodes[plot_id]):
+		_building_nodes[plot_id].queue_free()
+	_spawn_building_node(plot_id, bdata, true)
+	_refresh_plot_visual(plot_id)
+
+
+func _on_building_upgraded(plot_id: String, new_level: int) -> void:
+	if _building_nodes.has(plot_id) and is_instance_valid(_building_nodes[plot_id]):
+		(_building_nodes[plot_id] as BuildingInstance).rebuild_visuals(new_level, true)
+
+
+func _on_building_demolished(plot_id: String) -> void:
+	if _building_nodes.has(plot_id):
+		if is_instance_valid(_building_nodes[plot_id]):
+			_building_nodes[plot_id].queue_free()
+		_building_nodes.erase(plot_id)
+	_refresh_plot_visual(plot_id)
+
+
+func _on_floating_cash_requested(plot_id: String, amount: float) -> void:
+	if _building_nodes.has(plot_id) and is_instance_valid(_building_nodes[plot_id]):
+		(_building_nodes[plot_id] as BuildingInstance).show_cash_popup(amount)
+
+
+func _on_economy_updated(snapshot: Dictionary) -> void:
+	var per_b: Dictionary = snapshot.get("per_building", {})
+	for pid in _building_nodes:
+		if is_instance_valid(_building_nodes[pid]) and per_b.has(pid):
+			(_building_nodes[pid] as BuildingInstance).update_status_indicator(str(per_b[pid].get("status", "")))
+
+
+# --- Placement Ghost Preview ---
+func _on_placement_mode_changed(business_id: String) -> void:
+	_clear_ghost()
+	if business_id.is_empty():
+		return
+	var def: BusinessDefinition = BusinessCatalog.get_definition(business_id)
+	if def == null:
+		return
+	_ghost_business_id = business_id
+	_ghost_node = BuildingMeshBuilder.build_preview_ghost(def)
+	_ghost_node.visible = false
+	_ghost_root.add_child(_ghost_node)
+
+
+func _clear_ghost() -> void:
+	if _ghost_node != null and is_instance_valid(_ghost_node):
+		_ghost_node.queue_free()
+	_ghost_node = null
+	_ghost_business_id = ""
+
+
+func _update_ghost_on_plot(plot_id: String) -> void:
+	if _ghost_node == null or _ghost_business_id.is_empty():
+		return
+	if plot_id.is_empty() or not GameState.plots.has(plot_id):
+		_ghost_node.visible = false
+		return
+	_ghost_node.visible = true
+	_ghost_node.position = GameState.plots[plot_id]["position"]
+	var check: Dictionary = GameState.can_construct_on_plot(plot_id, _ghost_business_id)
+	var valid: bool = bool(check["ok"])
+	if valid != _last_ghost_valid:
+		_last_ghost_valid = valid
+		BuildingMeshBuilder.tint_ghost(_ghost_node, valid)
+
+
+# --- 3D Picking & Input ---
+func _raycast_plot(screen_pos: Vector2) -> String:
+	if camera_rig == null:
+		return ""
+	var cam: Camera3D = camera_rig.get_camera()
+	if cam == null:
+		return ""
+	var origin: Vector3 = cam.project_ray_origin(screen_pos)
+	var dir: Vector3 = cam.project_ray_normal(screen_pos)
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 240.0)
+	query.collide_with_areas = false
+	query.collide_with_bodies = true
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return ""
+	var collider: Object = hit.get("collider", null)
+	if collider != null and collider.has_meta("plot_id"):
+		return str(collider.get_meta("plot_id"))
+	return ""
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if demo_city_mode:
+		return
+	if event.is_action_pressed("cancel_action"):
+		if not GameState.placement_business_id.is_empty():
+			GameState.set_placement_mode("")
+			AudioManager.play("click")
+		elif not GameState.selected_plot_id.is_empty():
+			GameState.select_plot("")
+		return
+
+	if event is InputEventMouseMotion:
+		var over_ui: bool = get_viewport().gui_get_hovered_control() != null
+		if over_ui:
+			if not _hovered_plot_id.is_empty():
+				var prev: String = _hovered_plot_id
+				_hovered_plot_id = ""
+				_refresh_plot_visual(prev)
+			if _ghost_node != null:
+				_ghost_node.visible = false
+			return
+		var pid: String = _raycast_plot((event as InputEventMouseMotion).position)
+		if pid != _hovered_plot_id:
+			var prev: String = _hovered_plot_id
+			_hovered_plot_id = pid
+			if not prev.is_empty():
+				_refresh_plot_visual(prev)
+			if not pid.is_empty():
+				_refresh_plot_visual(pid)
+		_update_ghost_on_plot(pid)
+
+	elif event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event
+		if not mb.pressed:
+			return
+		var over_ui: bool = get_viewport().gui_get_hovered_control() != null
+		if over_ui:
+			return
+		if mb.button_index == MOUSE_BUTTON_RIGHT and not GameState.placement_business_id.is_empty():
+			GameState.set_placement_mode("")
+			AudioManager.play("click")
+			return
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			var pid: String = _raycast_plot(mb.position)
+			if not GameState.placement_business_id.is_empty():
+				if not pid.is_empty():
+					var biz_id: String = GameState.placement_business_id
+					if GameState.construct_building(pid, biz_id):
+						GameState.set_placement_mode("")
+						GameState.select_plot(pid)
+				else:
+					GameState.set_placement_mode("")
+			else:
+				if not pid.is_empty():
+					AudioManager.play("click")
+				GameState.select_plot(pid)
+
+
+func _process(delta: float) -> void:
+	_pulse_time += delta
+	# Rotate central crystal obelisk
+	if _central_crystal != null:
+		_central_crystal.rotation.y += delta * 0.65
+		_central_crystal.position.y = 2.7 + sin(_pulse_time * 1.8) * 0.25
+
+	# Animate lightweight neon avenue traffic
+	for c in _cars:
+		var t: float = float(c["t"]) + float(c["dir"]) * float(c["speed"]) * delta
+		if t > 38.0:
+			t = -38.0
+		elif t < -38.0:
+			t = 38.0
+		c["t"] = t
+		var node: Node3D = c["node"]
+		if str(c["axis"]) == "z":
+			node.position = Vector3(float(c["lane_pos"]), 0.0, t)
+		else:
+			node.position = Vector3(t, 0.0, float(c["lane_pos"]))
+
+
+func _populate_demo_skyline() -> void:
+	# Vibrant pre-built showcase skyline behind the Main Menu (does not alter GameState!)
+	var showcase: Array[Dictionary] = [
+		{"pos": Vector3(-8.5, 0, 8.5), "id": "convenience_store", "lv": 3},
+		{"pos": Vector3(-17.5, 0, 8.5), "id": "coffee_shop", "lv": 3},
+		{"pos": Vector3(-8.5, 0, 17.5), "id": "residential_tower", "lv": 4},
+		{"pos": Vector3(-17.5, 0, 17.5), "id": "supermarket", "lv": 3},
+		{"pos": Vector3(-8.5, 0, -8.5), "id": "warehouse", "lv": 3},
+		{"pos": Vector3(-17.5, 0, -8.5), "id": "manufacturing_plant", "lv": 4},
+		{"pos": Vector3(-8.5, 0, -17.5), "id": "farm", "lv": 4},
+		{"pos": Vector3(8.5, 0, 8.5), "id": "hotel", "lv": 4},
+		{"pos": Vector3(17.5, 0, 8.5), "id": "entertainment_complex", "lv": 5},
+		{"pos": Vector3(8.5, 0, 17.5), "id": "shopping_mall", "lv": 4},
+		{"pos": Vector3(17.5, 0, 17.5), "id": "cinema", "lv": 3},
+		{"pos": Vector3(8.5, 0, -8.5), "id": "corporate_hq", "lv": 5},
+		{"pos": Vector3(17.5, 0, -8.5), "id": "tech_hq", "lv": 5},
+		{"pos": Vector3(8.5, 0, -17.5), "id": "bank", "lv": 4},
+		{"pos": Vector3(17.5, 0, -17.5), "id": "robotics_factory", "lv": 4},
+	]
+	for item in showcase:
+		var inst := BuildingInstance.new()
+		inst.position = item["pos"]
+		_buildings_root.add_child(inst)
+		inst.setup("demo_%s" % str(item["id"]), str(item["id"]), int(item["lv"]), false)
+		var lb := inst.get_node_or_null("LevelBadge")
+		if lb != null:
+			lb.visible = false
