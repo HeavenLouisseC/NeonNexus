@@ -3,13 +3,27 @@
 ## Current Availability in v1.0.0
 
 > [!IMPORTANT]
-> **Production Android downloads (`NeonNexus-Android-v1.0.0.apk` and `.aab`) are NOT published in GitHub Release `v1.0.0`.**
+> **`NeonNexus-Android-Debug-v1.0.0.apk` is included in GitHub Release `v1.0.0` strictly as a Development / Testing Build (debug-signed).**
 >
-> Reason:
-> 1. A permanent production Android upload keystore has not yet been provisioned. Debug-signed APKs are intentionally withheld from stable player downloads.
-> 2. Live Android verification so far has been conducted on the Android 16 (`x86_64`) emulator; physical `arm64-v8a` smartphone testing is still pending.
+> - **Signed With:** Local Android Debug certificate (`CN=Android Debug`, `apksigner` v2 & v3 verified).
+> - **Not Production-Signed:** Production-signed Google Play APK and AAB packages are **not yet published** in `v1.0.0` pending a permanent production upload keystore.
+> - **Testing Scope:** Live Android runtime verification was performed on the Android 16 (`x86_64`) emulator; physical `arm64-v8a` smartphone testing is still pending.
 
-Once a permanent production upload keystore is configured and physical ARM64 smartphone testing is complete, signed Android builds will be published in a subsequent release.
+---
+
+## Installing the Debug APK on an Android Device or Emulator
+
+1. **Download `NeonNexus-Android-Debug-v1.0.0.apk`** (and `SHA256SUMS.txt`) from the [GitHub Releases](https://github.com/HeavenLouisseC/NeonNexus/releases) page.
+2. **(Optional) Verify SHA-256 Checksum** against `SHA256SUMS.txt`.
+3. **Install via ADB (Recommended for Emulator / USB Test Devices):**
+   ```cmd
+   adb install -r NeonNexus-Android-Debug-v1.0.0.apk
+   ```
+   Or copy the `.apk` to your Android device, enable **Install unknown apps** for your file manager/browser, and tap the file to install.
+4. Launch **NEON NEXUS: Billionaire City** from your app drawer.
+
+> [!NOTE]
+> Because this is a debug-signed development build, uninstall it before installing a future production-signed release (Android does not allow in-place upgrades across different signing certificates).
 
 ---
 

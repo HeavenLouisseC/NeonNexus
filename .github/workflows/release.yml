@@ -136,10 +136,7 @@ jobs:
             NOTES_FILE="README.md"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" \
-              "release/${TAG}/NeonNexus-Windows-x64-${TAG}.zip" \
-              "release/${TAG}/SHA256SUMS.txt" \
-              --clobber
+            echo "Release $TAG already exists on GitHub; skipping automatic overwrite to preserve published assets and SHA256SUMS.txt."
           else
             gh release create "$TAG" \
               "release/${TAG}/NeonNexus-Windows-x64-${TAG}.zip" \

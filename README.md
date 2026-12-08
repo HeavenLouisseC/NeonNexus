@@ -30,8 +30,8 @@ A stylized low-poly 3D isometric business empire and city-building tycoon built 
 
 Download the latest packaged build from the [GitHub Releases](https://github.com/HeavenLouisseC/NeonNexus/releases) page:
 
-- **Windows 64-bit (`NeonNexus-Windows-x64-v1.0.0.zip`):** Self-contained portable build (no Godot Editor required). Verify integrity with `SHA256SUMS.txt` and follow [docs/releases/WINDOWS_INSTALLATION.md](docs/releases/WINDOWS_INSTALLATION.md).
-- **Android:** Production-signed APK/AAB downloads are **not yet published** in `v1.0.0` (pending permanent upload keystore provisioning and physical ARM64 smartphone testing). Developers and testers can build and sideload the verified Debug APK locally — see [docs/releases/ANDROID_INSTALLATION.md](docs/releases/ANDROID_INSTALLATION.md).
+- **Windows 64-bit (`NeonNexus-Windows-x64-v1.0.0.zip`):** Self-contained portable Stable Release build (no Godot Editor required). Verify integrity with `SHA256SUMS.txt` and follow [docs/releases/WINDOWS_INSTALLATION.md](docs/releases/WINDOWS_INSTALLATION.md).
+- **Android Debug / Dev Build (`NeonNexus-Android-Debug-v1.0.0.apk`):** Included in `v1.0.0` explicitly as a **debug-signed development/testing build** (`arm64-v8a` + `x86_64`, verified on Android 16 emulator; **not production-signed for Google Play** and physical ARM64 smartphone testing is pending) — see [docs/releases/ANDROID_INSTALLATION.md](docs/releases/ANDROID_INSTALLATION.md).
 - **Full Release Notes:** [docs/releases/v1.0.0.md](docs/releases/v1.0.0.md)
 
 ---
