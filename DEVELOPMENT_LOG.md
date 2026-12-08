@@ -282,6 +282,32 @@
 - **Performance & PC Regression**: Locked `60.0 FPS` at 1600×900 (`0` reload orphans), freshly re-exported `builds/windows/NeonNexus.exe` (`EXIT=0`).
 - **Documentation Added/Updated**: `docs/PHASE_15_CONSOLIDATED_AUDIT.md`, `docs/PHASE_15_GAMEPLAY_VALIDATION.md`, `docs/PHASE_15_CROSS_PLATFORM_ARCHITECTURE.md`, `docs/PHASE_15_TOUCH_CONTROLS.md`, `docs/PHASE_15_RESPONSIVE_UI.md`, `docs/PHASE_15_ANDROID_EXPORT.md`, `docs/PHASE_15_PERFORMANCE_REPORT.md`, `docs/PHASE_15_QA_REPORT.md`, `docs/PHASE_15_FINAL_REPORT.md`, plus `README.md`, `ROADMAP.md`, and `DEVELOPMENT_LOG.md`.
 
+---
+
+## Godot Export Configuration — Windows & Android (Completed)
+- **Date**: 2026-12-08
+- **Starting Baseline**: Branch `feat/phase-15-cross-platform-expansion` (`af2788c`), preserving all historical branches (`main` `d69518e`, Phases 10–15) and user-owned `scripts/ui/main_menu.gd` untouched.
+- **Branch**: `feat/export-windows-android` (not merged to `main`).
+
+### Environment, Templates & Preset Standardization
+1. **Stage 1 Audit (`docs/EXPORT_ENVIRONMENT_AUDIT.md`)**:
+   - Audited Godot `4.7.2.stable.official.ed1daf0bf`, Windows 11 x64 (`111.5 GB` free), OpenJDK `21.0.8` LTS, Android SDK (`platforms/android-36`, `build-tools/36.1.0`, `platform-tools`, `cmdline-tools/latest`, AVD `Medium_Phone_API_36.1`), local debug keystores, and Godot `editor_settings-4.7.tres`.
+   - Caught a running Godot GUI Editor instance (`PID 24676`) holding stale in-memory `export_presets.cfg` and documented reopening the project to keep Editor state synchronized.
+2. **Official Templates & Gradle Build Template**:
+   - Verified exact `4.7.2.stable` Windows & Android templates (`windows_debug/release_x86_64*.exe`, `android_debug.apk`, `android_release.apk`), downloaded and CRC32-verified official `android_source.zip` (`214,418,211 B`), and installed `res://android/build/` (Gradle `8.11.1`, AGP `8.6.1`, Kotlin `2.1.21`, `compileSdk 36`, `minSdk 24`, `targetSdk 36`, git-ignored via `/android/`).
+3. **5-Preset Native `export_presets.cfg` & Repeatable Scripts (`tools/export_build.ps1` + 5 `.bat` wrappers)**:
+   - Standardized `Windows Desktop (Debug)`, `Windows Desktop (Release)`, `Android Debug APK`, `Android Release APK`, and `Android Release AAB` with zero committed keystore credentials/passwords and clean `exclude_filter` (retaining `addons/godot_mcp_toolkit/*` for the export-safe `MCPRuntimeServer` autoload).
+   - Fixed a real Godot 4.7.2 validation bug (`gradle_build/compress_native_libraries=true` is invalid on non-Gradle `Android Release APK`), added fail-fast release signing guards in `tools/export_build.ps1` (preventing unsigned partial release APKs), and added `-Dorg.gradle.daemon=false` so headless CLI Gradle builds terminate cleanly.
+
+### Verified Build, Audit & Regression Results
+- **Windows Debug (`tools\export_windows_debug.bat`)**: **PASS** (`builds/windows/debug/NeonNexus.exe` `103,042,560 B`, `NeonNexus.console.exe` `56,832 B`, `NeonNexus.pck` `1,199,940 B`, standalone headless launch `0` errors).
+- **Windows Release (`tools\export_windows_release.bat`)**: **PASS** (`builds/windows/release/NeonNexus.exe` `109,134,336 B`, `NeonNexus.pck` `1,199,940 B`, GUI-only, verified headless + live GPU windowed OpenGL 3.3 launch directly from export directory with `0` errors).
+- **Android Debug APK (`tools\export_android_debug.bat`)**: **PASS** (`builds/android/debug/NeonNexus-debug.apk` `58,202,518 B`, `apksigner` v2+v3 verified, `aapt2` verified `com.neonnexus.billionairecity`, `minSdk 24`, `targetSdk 36`, `arm64-v8a` + `x86_64`, `screenOrientation=13` Portrait+Landscape, `0` unnecessary permissions).
+- **Android 16 Emulator Validation (`Medium_Phone_API_36.1`, API 36)**: **PASS** (`INSTALL_EXIT=0`, Main Menu launch, `New Empire`, tap selection, Portrait↔Landscape rotation, `files/saves/empire_save.json` `3,041 B` persistence, background/resume, cold force-close/relaunch, `ERROR_COUNT=0`).
+- **Android Gradle AAB Pipeline Verification**: **PASS** (`builds/android/debug/NeonNexus-debug-verify.aab` `58,094,233 B`, `AAB_EXIT=0`, `BundleConfig.pb`, merged manifest `minSdk 24` / `targetSdk 36` / `screenOrientation="fullUser"`, `arm64-v8a` + `x86_64` `.so` libs, `144` assets in `assetPackInstallTime`, `31/31` `.glb.import`, `0` leaks). Production-signed Release APK & Release AAB remain honestly blocked only on user-supplied production upload keystore credentials.
+- **Packed Resource Audits & Regression QA**: `0` dev/test/doc/secret leaks in both `.pck` (`142` files, `31/31` `.glb.import`) and `.apk`/`.aab`; **`36 / 36` QA tests PASS** (`QA_EXIT=0`, `34 s`), zero gameplay scripts modified.
+- **Documentation Added/Updated**: `docs/EXPORT_ENVIRONMENT_AUDIT.md`, `docs/WINDOWS_EXPORT_GUIDE.md`, `docs/ANDROID_EXPORT_GUIDE.md`, `docs/ANDROID_SIGNING_GUIDE.md`, `docs/EXPORT_BUILD_WORKFLOW.md`, `README.md`, `ROADMAP.md`, and `DEVELOPMENT_LOG.md`.
+
 
 
 

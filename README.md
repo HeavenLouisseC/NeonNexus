@@ -105,6 +105,7 @@ res://
     camera/           # CityCamera (desktop + multi-touch pan/pinch/twist isometric rig)
     ui/               # UITheme, GameHUD, InspectorPanel, ManagementPanels, FinanceChart, ToastManager, MainMenu, MainMenuResponsive
   docs/
+    EXPORT_*.md, WINDOWS_EXPORT_GUIDE.md, ANDROID_EXPORT_GUIDE.md, ANDROID_SIGNING_GUIDE.md  # Godot 4.7.2 Windows & Android export audit, guides & build workflow
     PHASE_14_*.md     # Phase 14 baseline audit, bottleneck findings, MCP status, Windows build & final performance reports
     PHASE_15_*.md     # Consolidated Phase 15 audit, gameplay validation, cross-platform architecture, touch controls, responsive UI, Android export, performance, QA & final reports
   tests/
@@ -124,19 +125,28 @@ Create any `.tres` resource extending `BusinessDefinition` (`res://scripts/build
 
 ## Running & Exporting (Windows Desktop & Android)
 
-1. Open `project.godot` in **Godot 4.7.2+** (or press **F5** in the Godot Editor).
+1. Open `project.godot` in **Godot 4.7.2-stable** (or press **F5** in the Godot Editor).
 2. The game boots directly into the animated 3D Main Menu (`res://scenes/menus/main_menu.tscn`).
-3. Preconfigured export presets in [export_presets.cfg](export_presets.cfg) (`builds/` is `.gitignore`d, zero private keys committed):
-   - **`Windows Desktop`** -> `builds/windows/NeonNexus.exe` (**exported & verified**)
-   - **`Android (Debug APK)`** -> `builds/android/NeonNexus-debug.apk` (`arm64-v8a` + `x86_64`, **exported, `apksigner` v2+v3 verified, and tested live on Android 16 Emulator**)
-   - **`Android (Release APK)`** -> `builds/android/NeonNexus-release.apk` (release configuration prepared; supply private keystore locally)
-   - **`Android (Release AAB)`** -> `builds/android/NeonNexus-release.aab` (Google Play Gradle AAB configuration prepared; requires local `android_source.zip` template + private signing keystore)
-4. **CLI Export Commands** (set `GODOT_MCP_RUNTIME=0` for headless runs):
-   ```powershell
-   $env:GODOT_MCP_RUNTIME='0'
-   godot --headless --path . --export-release "Windows Desktop" "builds/windows/NeonNexus.exe"
-   godot --headless --path . --export-debug "Android (Debug APK)" "builds/android/NeonNexus-debug.apk"
+3. Five preconfigured Godot `4.7.2-stable` export presets live in [export_presets.cfg](export_presets.cfg) (`/builds/` and `/android/` are `.gitignore`d; zero private keys or passwords committed):
+   - **`Windows Desktop (Debug)`** -> `builds/windows/debug/NeonNexus.exe` (`+ .pck`, `+ .console.exe` — **exported & verified**)
+   - **`Windows Desktop (Release)`** -> `builds/windows/release/NeonNexus.exe` (`+ .pck`, GUI-only — **exported & live GPU-launched**)
+   - **`Android Debug APK`** -> `builds/android/debug/NeonNexus-debug.apk` (`arm64-v8a` + `x86_64`, **exported, `apksigner` v2+v3 verified, and tested live on Android 16 Emulator**)
+   - **`Android Release APK`** -> `builds/android/release/NeonNexus-release.apk` (preset validated; supply production keystore locally via env vars)
+   - **`Android Release AAB`** -> `builds/android/release/NeonNexus-release.aab` (Google Play Gradle `8.11.1` / AGP `8.6.1` AAB pipeline verified via official `android_source.zip`; supply production keystore locally via env vars)
+4. **One-Command Repeatable Build Scripts** (`tools/export_build.ps1` + `.bat` wrappers — automatically set `GODOT_MCP_RUNTIME=0` and verify output files):
+   ```cmd
+   tools\export_windows_debug.bat
+   tools\export_windows_release.bat
+   tools\export_android_debug.bat
+   tools\export_android_release.bat   :: requires GODOT_ANDROID_KEYSTORE_RELEASE_* env vars
+   tools\export_android_aab.bat       :: requires res://android/build/ + GODOT_ANDROID_KEYSTORE_RELEASE_* env vars
    ```
+5. **Export Documentation**:
+   - [docs/EXPORT_ENVIRONMENT_AUDIT.md](docs/EXPORT_ENVIRONMENT_AUDIT.md) — Environment audit (Godot, templates, SDK, JDK, Gradle)
+   - [docs/WINDOWS_EXPORT_GUIDE.md](docs/WINDOWS_EXPORT_GUIDE.md) — Windows Debug & Release export and verification guide
+   - [docs/ANDROID_EXPORT_GUIDE.md](docs/ANDROID_EXPORT_GUIDE.md) — Android APK & Gradle AAB export, verification & emulator testing guide
+   - [docs/ANDROID_SIGNING_GUIDE.md](docs/ANDROID_SIGNING_GUIDE.md) — Debug vs. Production Play App Signing keystore guide
+   - [docs/EXPORT_BUILD_WORKFLOW.md](docs/EXPORT_BUILD_WORKFLOW.md) — Repeatable CLI/script build workflow & safety rules
 
 ## Platform Support Status (Windows, Android & Future iOS)
 - **Windows PC:** Fully supported, standalone `.exe` verified, locked `60.0 FPS` on Intel Iris Xe.
