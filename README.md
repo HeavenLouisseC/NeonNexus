@@ -36,7 +36,7 @@ Start as a small entrepreneur with `$18,000` and a single downtown parcel in **N
   - **Technology**: Research Laboratory, Software Studio, Robotics Factory, Technology HQ
   - **Financial**: Nexus Bank, Investment Firm, Corporate HQ
   - **Civic**: Neon Residence (expands city population & workforce capacity)
-- **Centralized Economy Balance (`EconomyConfig`)**: Revenue, maintenance, production/ingredient costs, employee wages, property upkeep, customer demand, supply chain coverage, logistics/automation/finance synergy caps, flagship landmark caps (`Tech HQ`, `Investment Firm`, `Corporate HQ`), unstaffed-loss pressure (making staffing genuinely meaningful), cash-deficit alerts, and tapered rival valuations are all tuned from [economy_config.gd](file:///c:/Users/ASUS/Documents/GitHub/NeonNexus/scripts/economy/economy_config.gd).
+- **Centralized Economy Balance (`EconomyConfig`)**: Revenue, maintenance, production/ingredient costs, employee wages, property upkeep, customer demand, supply chain coverage, logistics/automation/finance synergy caps, flagship landmark caps (`Tech HQ`, `Investment Firm`, `Corporate HQ`), unstaffed-loss pressure (making staffing genuinely meaningful), cash-deficit alerts, and tapered rival valuations are all tuned from [economy_config.gd](scripts/economy/economy_config.gd).
 - **Live 2D Financial Chart**: Custom-drawn daily Revenue, Expenses, and Net Profit history graph plus full P&L statement and **Nexus Credit Bank** loans.
 
 ### Workforce, Progression, Events & Rivals
@@ -89,11 +89,12 @@ res://
     city/             # CityWorld (48 plots, 4 district themes, Harbor machinery, batched skyline, lighting, VFX), LivingCitySim
     camera/           # CityCamera (isometric smooth rig)
     ui/               # UITheme, GameHUD, InspectorPanel, ManagementPanels, FinanceChart, ToastManager, MainMenu
+  docs/
+    PHASE_14_*.md     # Phase 14 baseline audit, bottleneck findings, MCP status, Windows build & final performance reports
   tests/
-    qa_verifier.gd    # Deterministic 19-test QA verification suite (incl. all 23 businesses, Harbor/skyline & fallback parity)
-    phase11_visual_runner.tscn # Phase 11 automated visual capture & density benchmark runner
-    phase12_visual_runner.tscn # Phase 12 full-city visual QA & benchmark runner
-    phase13_visual_runner.tscn # Phase 13 portable visual QA & benchmark runner
+    qa_verifier.gd    # Deterministic 22-test QA verification suite (economy, assets, fallbacks, batching & presets)
+    phase14_benchmark_runner.tscn # Phase 14 repeatable GPU benchmark, 22-test QA & 12-view visual QA harness
+    phase13_visual_runner.tscn    # Phase 13 portable visual QA & benchmark runner
   tools/
     blender/          # Master Blender source (neon_nexus_master_assets.blend, Godot-ignored via .gdignore)
 ```
@@ -107,14 +108,21 @@ Create any `.tres` resource extending `BusinessDefinition` (`res://scripts/build
 
 1. Open `project.godot` in **Godot 4.7.2+** (or press **F5** in the Godot Editor).
 2. The game boots directly into the animated 3D Main Menu (`res://scenes/menus/main_menu.tscn`).
-3. A Windows Desktop export preset is preconfigured in [export_presets.cfg](file:///c:/Users/ASUS/Documents/GitHub/NeonNexus/export_presets.cfg) targeting `build/NeonNexus.exe`.
-4. **Installing Export Templates (Required Before Exporting `.exe`)**:
-   - In the Godot 4.7.2 Editor, go to **Editor -> Manage Export Templates -> Download and Install** (for `4.7.2.stable`), which populates:
-     - `%APPDATA%\Godot\export_templates\4.7.2.stable\windows_debug_x86_64.exe`
-     - `%APPDATA%\Godot\export_templates\4.7.2.stable\windows_release_x86_64.exe`
-   - Once installed, export via **Project -> Export -> Windows Desktop -> Export Project** or CLI:
-     `godot --headless --path . --export-release "Windows Desktop" build/NeonNexus.exe`
+3. A Windows Desktop release export preset is preconfigured in [export_presets.cfg](export_presets.cfg) targeting `builds/windows/NeonNexus.exe` (`builds/` is `.gitignore`d).
+4. **Exporting a Standalone Windows Release Build**:
+   - Ensure Godot `4.7.2.stable` Windows export templates are installed under `%APPDATA%\Godot\export_templates\4.7.2.stable\` (via **Editor -> Manage Export Templates** or the official GitHub release `.tpz`).
+   - Export via **Project -> Export -> Windows Desktop -> Export Project** or CLI (with `GODOT_MCP_RUNTIME=0` to keep headless runs off the MCP runtime channel):
+     ```powershell
+     $env:GODOT_MCP_RUNTIME='0'
+     godot --headless --path . --export-release "Windows Desktop" "builds/windows/NeonNexus.exe"
+     ```
+   - Verified standalone output: `builds/windows/NeonNexus.exe` (`104.08 MB`) + `builds/windows/NeonNexus.pck` (`1.07 MB`), tested live on Intel Iris Xe (`GL Compatibility`, `0` startup errors).
+
+## Performance Optimization Highlights (Phase 14)
+- **Cached Building Tier Merging**: Static tiers per `(arch_style, level)` merge into a single shared `ArrayMesh` (`5–6` surfaces vs `20–26`), preserving independent per-business colors.
+- **Single-Mesh Plot Grid & Environment Batching**: Merged 4-strip plot borders (`192 -> 48` nodes), disabled shadow casting on flat pads/frames, and MultiMesh-batched roads, markings, crosswalks, seawall trim, Harbor cranes/containers/stackers/floodlights, and district props.
+- **46.3%–50.2% Draw-Call Reduction**: Default zoom `757 -> 377–403` draw calls, Wide zoom `913–937 -> 471–488`, 24-building Wide stress `1,042 -> 546` (`53.6 -> 58.4 FPS`), with meaningful **Low / Medium / High** quality scaling and `0` reload-cycle leaks. See [docs/PHASE_14_FINAL_REPORT.md](docs/PHASE_14_FINAL_REPORT.md).
 
 ## Known Limitations
-- Windows `.exe` export requires downloading the official Godot `4.7.2.stable` export templates locally (not installed in `%APPDATA%\Godot\export_templates` during Phase 11 audit).
 - Optional `.ico` native executable icon embedding is left blank in `export_presets.cfg` so exports succeed cleanly without requiring `rcedit`; the in-window & taskbar icon uses `res://assets/textures/neon_nexus_icon.png`.
+- If live Godot MCP Toolkit reports `ECONNREFUSED 127.0.0.1:6550` while the editor listens on `6551`, toggle the plugin or restart the Godot Editor to re-publish its port to `%APPDATA%\godot-mcp-toolkit\projects.json` (see [docs/PHASE_14_MCP_STATUS.md](docs/PHASE_14_MCP_STATUS.md)).

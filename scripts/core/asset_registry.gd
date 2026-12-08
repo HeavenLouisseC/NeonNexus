@@ -65,6 +65,7 @@ static func clear_caches() -> void:
 	_scene_cache.clear()
 	_named_mesh_cache.clear()
 	_warned.clear()
+	BuildingMeshBuilder.clear_merged_caches()
 
 
 static func _warn_once(key: String, msg: String) -> void:

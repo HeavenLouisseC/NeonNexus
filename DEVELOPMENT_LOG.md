@@ -192,5 +192,38 @@
   - **24-Building Heavy Stress Load**: **`228.8 MB` static RAM** (`0` import or runtime errors).
 - **Visual QA Captures Inspected (8 × 1600×900)**: Warehouse Lv1–5 + Ghost, Industrial Farm Lv1–5 + Ghost, Residential Lv1–5 + Ghost, Harbor Crane & Terminal close-up, Full Harbor District, Apex Tech Spire & Distant Skyline Dusk, Full City Daytime, Full City Nighttime.
 
+---
+
+## Phase 14 — Performance Optimization & Technical Readiness (Completed)
+- **Date**: 2026-12-08
+- **Branch**: `feat/phase-14-performance-optimization` (branched cleanly from Phase 13 commit `347485d`; `main` and all prior phase branches preserved untouched).
+- **Repeatable Harness**: Added portable [`tests/phase14_benchmark_runner.gd`](tests/phase14_benchmark_runner.gd) / [`tests/phase14_benchmark_runner.tscn`](tests/phase14_benchmark_runner.tscn) supporting `PHASE14_MODE=benchmark|visual|qa` with `GODOT_MCP_RUNTIME=0`.
+
+### Optimizations Implemented
+1. **Cached Static Building Tier Merging (`scripts/buildings/building_mesh_builder.gd`, `scripts/core/asset_registry.gd`)**:
+   - Merged static visible tiers of each `(arch_style, level)` custom Blender building into 1 cached `ArrayMesh` grouped by canonical semantic material slot (`_merged_bldg_cache`), reducing Lv5 buildings from `20–26` surfaces & `5–7` nodes down to `5–6` surfaces & `1` node while keeping independent per-business colors via `set_surface_override_material()`.
+   - Kept `ActivityRotor` (`visibility_range_end = 82 m`) and Lv5 `HoloRotor` (`115 m`) independent; added cached `TorusMesh` reuse and `set_night_factor()` `0.005` change guard.
+2. **Idle Process Removal & Floating Badge Culling (`scripts/buildings/building_instance.gd`)**:
+   - Disabled idle `_process()` callbacks when no rotor is present, distance-culled `LevelBadge` (`74 m`) and `StatusBadge` (`96 m`), and reused cached `TorusMesh` rings for build/upgrade bursts.
+3. **Single-Mesh Plot Grid, MultiMesh Environment Batching & Sky Throttling (`scripts/city/city_world.gd`)**:
+   - Merged 4 border strips per interactive plot into 1 shared `ArrayMesh` (`192 -> 48` nodes), shared 1 pad `BoxMesh`, disabled shadow casting on flat pads & border frames (`~240` shadow draw calls removed), and replaced 96 unique per-plot materials with cached opaque glowing materials (removing alpha-sorting overhead).
+   - Batched seawall trim (`4->1`), asphalt roads (`6->1`), boulevard lane strips (`32->2`), crosswalks (`16->2`), harbor piers (`2->1`), gantry cranes (`2->1`), vertex-colored shipping containers (`7->1`), container stackers (`2->1`), floodlights (`2->1`), benches (`2->1`), holo-kiosks (`2->1`), and transit shelters (`2->1`), plus added `_prepared_prop_cache` mesh deduplication while preserving all procedural fallbacks.
+   - Throttled `_update_day_night_lighting()` (`>= 0.16 h` threshold) to eliminate 20 Hz `ProceduralSkyMaterial` shader mutations.
+4. **Authentic Low / Medium / High Quality Presets (`scripts/city/city_world.gd`, `scripts/city/living_city_sim.gd`)**:
+   - Implemented `_apply_quality_preset()` scaling directional shadow range (`76 / 112 / 135 m`), bloom post-processing (`OFF / 0.24 / 0.28`), distant skyline visible instance ratio (`60% / 85% / 100%`), detail-prop & plot-tag LOD distances, Living City crowd counts, and Low-mode 30 Hz alternating-frame pedestrian matrix updates with accumulated `dt`.
+
+### Verified Before vs. After Performance Benchmarks (Intel Iris Xe, GL Compatibility, 1600×900)
+- **Draw Calls**: Default `42 m`: `757 -> 377 (Low) / 403 (Med/High)` (**`-50.2% / -46.8%`**); Wide `58 m`: `937 / 913 / 913 -> 471 / 484 / 488` (**`-49.7% / -47.0% / -46.5%`**); 24-Building Stress Default/Wide: `955 / 1,042 -> 511 / 546` (**`-46.5% / -47.6%`**).
+- **Frame Rate & Frame Pacing**: 24-building Wide stress improved `53.6 -> 58.4 FPS` (`18.60 -> 17.20 ms`, **`+9.0%`**); Default Med/High 1% Low FPS jumped `37.4 -> 56.7 FPS` (**`+51.6%`**) and `37.9 -> 55.0 FPS` (**`+45.1%`**); 24-building Default stress 1% Low FPS jumped `23.6 -> 35.5 FPS` (**`+50.4%`**).
+- **Scene Graph & Reload Stability**: Active scene nodes dropped `908 -> 614` (**`-32.4%`**); loaded objects dropped `3,852 -> 3,271` (**`-15.1%`**); static/peak RAM dropped `-1.9 / -2.0 MB` with **`0` orphans** across 3 consecutive full `game_main.tscn` reload cycles.
+
+### Regression QA, MCP Audit, Visual QA & Windows Standalone Build
+- **Automated QA (`tests/qa_verifier.gd`)**: Expanded from 19 to **`22 / 22` PASS** (`0` failures, `0` skipped, `EXIT=0`) adding Tests 20–22 (merged mesh cache & material isolation, batched world & Low/Med/High preset scaling, and 48-hour economy determinism across quality presets & settings round-trip).
+- **Godot MCP Port Audit (`docs/PHASE_14_MCP_STATUS.md`)**: Verified live Godot Editor plugin listening on `127.0.0.1:6551` while `%APPDATA%\godot-mcp-toolkit\projects.json` held `"port": -1` (causing `@npgamedev/godot-mcp-server@1.1.2` to fall back to `6550`); kept `.mcp.json` in Scanned Mode and adopted `GODOT_MCP_RUNTIME=0` for all headless runs.
+- **Windows Standalone Build (`docs/PHASE_14_WINDOWS_BUILD_REPORT.md`)**: Installed & CRC32-verified official Godot `4.7.2-stable` Windows x86_64 templates; updated `export_presets.cfg` and `.gitignore` (`/builds/`); exported `builds/windows/NeonNexus.exe` (`104.08 MB`) + `NeonNexus.pck` (`1.07 MB`) with `0` errors and verified live 300-frame GPU launch (`EXIT=0`, `340.6 MB` working set, `0` script/asset errors).
+- **Visual QA (`12 / 12` Captures Inspected)**: District/Default/Wide Day & Night, Harbor close-up, Distant Skyline Dusk, Low/Med/High density progression, and Lv2–Lv5 upgrade tiers — zero visual regressions.
+- **Documentation Added**: `docs/PHASE_14_BASELINE_AUDIT.md`, `docs/PHASE_14_PERFORMANCE_FINDINGS.md`, `docs/PHASE_14_MCP_STATUS.md`, `docs/PHASE_14_WINDOWS_BUILD_REPORT.md`, `docs/PHASE_14_PERFORMANCE_REPORT.md`, and `docs/PHASE_14_FINAL_REPORT.md`.
+
+
 
 

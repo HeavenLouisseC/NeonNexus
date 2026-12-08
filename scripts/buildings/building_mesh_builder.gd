@@ -9,11 +9,29 @@ static var _unit_box: BoxMesh = null
 static var _unit_sphere: SphereMesh = null
 static var _cyl_cache: Dictionary = {}
 static var _torus_cache: Dictionary = {}
+static var _merged_bldg_cache: Dictionary = {} # "arch_style|level" -> {mesh, mat_names, roof_y, rotors}
 
 ## Shared material registries updated in O(1) as time of day shifts
 static var _window_mats: Array[StandardMaterial3D] = []
 static var _neon_mats: Array[StandardMaterial3D] = []
 static var _current_night_factor: float = 0.0
+
+
+static func clear_merged_caches() -> void:
+	_merged_bldg_cache.clear()
+
+
+static func _get_torus(inner_r: float, outer_r: float) -> TorusMesh:
+	var tkey: String = "%.2f|%.2f" % [inner_r, outer_r]
+	if _torus_cache.has(tkey):
+		return _torus_cache[tkey]
+	var mesh := TorusMesh.new()
+	mesh.inner_radius = inner_r
+	mesh.outer_radius = outer_r
+	mesh.rings = 18
+	mesh.ring_segments = 10
+	_torus_cache[tkey] = mesh
+	return mesh
 
 
 static func _get_unit_box() -> BoxMesh:
@@ -66,8 +84,11 @@ static func _apply_night_to_mat(m: StandardMaterial3D, tag: String, night_f: flo
 		m.emission_energy_multiplier = base_e * lerpf(0.68, 1.45, night_f)
 
 
-static func set_night_factor(night_0_to_1: float) -> void:
-	_current_night_factor = clampf(night_0_to_1, 0.0, 1.0)
+static func set_night_factor(night_0_to_1: float, force: bool = false) -> void:
+	var clamped: float = clampf(night_0_to_1, 0.0, 1.0)
+	if not force and absf(clamped - _current_night_factor) < 0.005:
+		return
+	_current_night_factor = clamped
 	for m in _window_mats:
 		if is_instance_valid(m):
 			_apply_night_to_mat(m, "window", _current_night_factor)
@@ -126,18 +147,7 @@ static func _add_sphere(parent: Node3D, radius: float, pos: Vector3, mat: Materi
 
 static func _add_torus(parent: Node3D, inner_r: float, outer_r: float, pos: Vector3, mat: Material) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	var tkey: String = "%.2f|%.2f" % [inner_r, outer_r]
-	var mesh: TorusMesh
-	if _torus_cache.has(tkey):
-		mesh = _torus_cache[tkey]
-	else:
-		mesh = TorusMesh.new()
-		mesh.inner_radius = inner_r
-		mesh.outer_radius = outer_r
-		mesh.rings = 18
-		mesh.ring_segments = 10
-		_torus_cache[tkey] = mesh
-	mi.mesh = mesh
+	mi.mesh = _get_torus(inner_r, outer_r)
 	mi.material_override = mat
 	mi.position = pos
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -227,8 +237,10 @@ static func _add_level5_holo_crown(parent: Node3D, roof_y: float, halo_mat: Mate
 	parent.add_child(rotor)
 	var ring := _add_torus(rotor, 1.45, 1.58, Vector3.ZERO, halo_mat)
 	ring.rotation_degrees = Vector3(14.0, 0.0, 0.0)
+	ring.visibility_range_end = 115.0
 	var core := _add_box(rotor, Vector3(0.62, 0.62, 0.62), Vector3.ZERO, halo_mat, "", false)
 	core.rotation_degrees = Vector3(45.0, 45.0, 0.0)
+	core.visibility_range_end = 115.0
 	return roof_y + 2.4
 
 
@@ -248,101 +260,158 @@ static func _should_keep_tier_node(node_name: String, level: int) -> bool:
 	return true
 
 
-static func _build_from_custom_scene(parent: Node3D, packed: PackedScene, def: BusinessDefinition, level: int, mat_map: Dictionary, halo_mat: Material) -> float:
+const _SEMANTIC_MAT_KEYS: Array[String] = [
+	"Mat_Base", "Mat_Accent", "Mat_Dark", "Mat_Trim",
+	"Mat_Glass", "Mat_WarmWindow", "Mat_Neon", "Mat_Plinth", "Mat_Foliage",
+]
+
+
+static func _resolve_semantic_key(mname: String) -> String:
+	for prefix in _SEMANTIC_MAT_KEYS:
+		if mname == prefix or mname.begins_with(prefix + "."):
+			return prefix
+	return "Mat_Base"
+
+
+static func _get_variant_scale(arch_style: String) -> Vector3:
+	match arch_style:
+		"retail_mall":
+			return Vector3(1.04, 1.12, 1.04)
+		"hotel":
+			return Vector3(1.03, 1.24, 1.03)
+		"entertainment_dome":
+			return Vector3(1.04, 1.14, 1.04)
+		"tech_tower":
+			return Vector3(1.00, 1.10, 1.00)
+		"tech_hq":
+			return Vector3(1.04, 1.18, 1.04)
+	return Vector3.ONE
+
+
+static func _get_or_build_merged_custom(packed: PackedScene, arch_style: String, level: int) -> Dictionary:
+	var cache_key: String = "%s|%d" % [arch_style, level]
+	if _merged_bldg_cache.has(cache_key):
+		return _merged_bldg_cache[cache_key]
+
 	var inst := packed.instantiate() as Node3D
 	if inst == null:
-		return 0.0
-	inst.name = "CustomModelRoot"
+		return {}
 
-	# Subtle silhouette scale distinction for larger sibling business styles (kept strictly inside 6.8m plot)
-	var variant_scale := Vector3.ONE
-	match def.arch_style:
-		"retail_mall":
-			variant_scale = Vector3(1.04, 1.12, 1.04)
-		"hotel":
-			variant_scale = Vector3(1.03, 1.24, 1.03)
-		"entertainment_dome":
-			variant_scale = Vector3(1.04, 1.14, 1.04)
-		"tech_tower":
-			variant_scale = Vector3(1.00, 1.10, 1.00)
-		"tech_hq":
-			variant_scale = Vector3(1.04, 1.18, 1.04)
-	inst.scale = variant_scale
-	parent.add_child(inst)
-
+	var vscale: Vector3 = _get_variant_scale(arch_style)
+	var scale_xform := Transform3D(Basis.from_scale(vscale), Vector3.ZERO)
+	var buckets: Dictionary = {} # semantic_mat_key -> SurfaceTool
+	var rotors: Array[Dictionary] = []
 	var max_y: float = 0.0
-	var to_remove: Array[Node] = []
-	_process_custom_subtree(inst, level, mat_map, to_remove)
-	for rem in to_remove:
-		if rem.get_parent() != null:
-			rem.get_parent().remove_child(rem)
-		rem.free()
 
-	max_y = _compute_max_y(inst, Transform3D.IDENTITY) * variant_scale.y
-	if max_y <= 0.5:
-		parent.remove_child(inst)
-		inst.free()
+	var stack: Array[Dictionary] = [{"node": inst, "xform": scale_xform}]
+	while not stack.is_empty():
+		var item: Dictionary = stack.pop_back()
+		var node: Node = item["node"]
+		var xform: Transform3D = item["xform"]
+		for child in node.get_children():
+			if not _should_keep_tier_node(child.name, level):
+				continue
+			var cxform: Transform3D = xform
+			if child is Node3D:
+				cxform = xform * (child as Node3D).transform
+			if child is MeshInstance3D:
+				var mi := child as MeshInstance3D
+				if mi.mesh != null:
+					var aabb: AABB = mi.mesh.get_aabb()
+					for ci in range(8):
+						var pt: Vector3 = cxform * aabb.get_endpoint(ci)
+						if pt.y > max_y:
+							max_y = pt.y
+					if mi.name.contains("ActivityRotor"):
+						var r_keys: PackedStringArray = PackedStringArray()
+						for s in range(mi.mesh.get_surface_count()):
+							var sm: Material = mi.mesh.surface_get_material(s)
+							r_keys.append(_resolve_semantic_key(sm.resource_name if sm != null else ""))
+						rotors.append({
+							"name": mi.name,
+							"mesh": mi.mesh,
+							"xform": cxform,
+							"mat_keys": r_keys,
+						})
+					else:
+						for s in range(mi.mesh.get_surface_count()):
+							var sm: Material = mi.mesh.surface_get_material(s)
+							var sem_key: String = _resolve_semantic_key(sm.resource_name if sm != null else "")
+							var st: SurfaceTool
+							if buckets.has(sem_key):
+								st = buckets[sem_key]
+							else:
+								st = SurfaceTool.new()
+								st.begin(Mesh.PRIMITIVE_TRIANGLES)
+								buckets[sem_key] = st
+							st.append_from(mi.mesh, s, cxform)
+			stack.append({"node": child, "xform": cxform})
+
+	inst.free()
+
+	if buckets.is_empty() or max_y <= 0.5:
+		return {}
+
+	var merged := ArrayMesh.new()
+	var mat_keys: PackedStringArray = PackedStringArray()
+	for sem_key in _SEMANTIC_MAT_KEYS:
+		if buckets.has(sem_key):
+			var st: SurfaceTool = buckets[sem_key]
+			st.commit(merged)
+			mat_keys.append(sem_key)
+
+	var entry: Dictionary = {
+		"mesh": merged,
+		"mat_keys": mat_keys,
+		"roof_y": max_y,
+		"rotors": rotors,
+	}
+	_merged_bldg_cache[cache_key] = entry
+	return entry
+
+
+static func _build_from_custom_scene(parent: Node3D, packed: PackedScene, def: BusinessDefinition, level: int, mat_map: Dictionary, halo_mat: Material) -> float:
+	var entry: Dictionary = _get_or_build_merged_custom(packed, def.arch_style, level)
+	if entry.is_empty():
 		return 0.0
 
+	var root := Node3D.new()
+	root.name = "CustomModelRoot"
+	parent.add_child(root)
+
+	# Single merged static MeshInstance3D sharing cached ArrayMesh across all buildings of this (arch_style, level)!
+	var body_mi := MeshInstance3D.new()
+	body_mi.name = "MergedBuildingMesh"
+	body_mi.mesh = entry["mesh"] as ArrayMesh
+	body_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var mkeys: PackedStringArray = entry["mat_keys"]
+	for s in range(mkeys.size()):
+		var k: String = mkeys[s]
+		if mat_map.has(k):
+			body_mi.set_surface_override_material(s, mat_map[k])
+	root.add_child(body_mi)
+
+	# Independent animated ActivityRotor child nodes (if any) with distance visibility LOD
+	var rotors: Array = entry["rotors"]
+	for r in rotors:
+		var rmi := MeshInstance3D.new()
+		rmi.name = str(r["name"])
+		rmi.mesh = r["mesh"] as Mesh
+		rmi.transform = r["xform"]
+		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rmi.visibility_range_end = 82.0
+		var rkeys: PackedStringArray = r["mat_keys"]
+		for s in range(rkeys.size()):
+			var rk: String = rkeys[s]
+			if mat_map.has(rk):
+				rmi.set_surface_override_material(s, mat_map[rk])
+		root.add_child(rmi)
+
+	var max_y: float = float(entry["roof_y"])
 	if level >= 5:
 		max_y = _add_level5_holo_crown(parent, max_y, halo_mat)
 
 	return max_y
-
-
-static func _process_custom_subtree(node: Node, level: int, mat_map: Dictionary, to_remove: Array[Node]) -> void:
-	for child in node.get_children():
-		if not _should_keep_tier_node(child.name, level):
-			to_remove.append(child)
-			continue
-		if child is MeshInstance3D:
-			var mi := child as MeshInstance3D
-			var casts: bool = (
-				not mi.name.contains("ActivityRotor")
-				and (
-					mi.name.begins_with("Tier1_")
-					or mi.name.begins_with("Tier2_")
-					or mi.name.begins_with("Tier3_")
-				)
-			)
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casts else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			_remap_semantic_materials(mi, mat_map)
-		_process_custom_subtree(child, level, mat_map, to_remove)
-
-
-static func _remap_semantic_materials(mi: MeshInstance3D, mat_map: Dictionary) -> void:
-	if mi.mesh == null:
-		return
-	var scount: int = mi.mesh.get_surface_count()
-	for s in range(scount):
-		var src_mat: Material = mi.mesh.surface_get_material(s)
-		if src_mat == null:
-			continue
-		var mname: String = src_mat.resource_name
-		for prefix in mat_map:
-			if mname == prefix or mname.begins_with(prefix + "."):
-				mi.set_surface_override_material(s, mat_map[prefix])
-				break
-
-
-static func _compute_max_y(node: Node, parent_xform: Transform3D) -> float:
-	var xform: Transform3D = parent_xform
-	if node is Node3D and node.name != "CustomModelRoot":
-		xform = parent_xform * (node as Node3D).transform
-	var best_y: float = 0.0
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		if mi.mesh != null and mi.visible:
-			var aabb: AABB = mi.mesh.get_aabb()
-			for i in range(8):
-				var corner: Vector3 = xform * aabb.get_endpoint(i)
-				if corner.y > best_y:
-					best_y = corner.y
-	for child in node.get_children():
-		var cy: float = _compute_max_y(child, xform)
-		if cy > best_y:
-			best_y = cy
-	return best_y
 
 
 static func _add_rooftop_units(parent: Node3D, top_y: float, dark_mat: Material, trim_mat: Material, neon_mat: Material) -> void:

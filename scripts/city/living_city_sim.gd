@@ -64,6 +64,11 @@ var _active_ped_count: int = 26
 var _active_veh_count: int = 16
 var _active_steam_count: int = 0
 var _active_drone_count: int = 0
+var _cached_density: int = 1
+var _ped_accum_dt: float = 0.0
+var _ped_skip_toggle: bool = false
+var _ped_mmi_nodes: Array[MultiMeshInstance3D] = []
+var _steam_mmi_node: MultiMeshInstance3D = null
 
 var _sim_time: float = 0.0
 var _rng := RandomNumberGenerator.new()
@@ -208,6 +213,12 @@ func _build_multimeshes() -> void:
 		_ped_leg_l_mm = _create_mm_node("PedLegL", unit_box, MAX_PEDESTRIANS, ped_leg_mat, false)
 		_ped_leg_r_mm = _create_mm_node("PedLegR", unit_box, MAX_PEDESTRIANS, ped_leg_mat, false)
 
+	_ped_mmi_nodes.clear()
+	for pname in ["PedBodies", "PedHeads", "PedLegL", "PedLegR"]:
+		var pmmi := get_node_or_null(pname) as MultiMeshInstance3D
+		if pmmi != null:
+			_ped_mmi_nodes.append(pmmi)
+
 	# Vehicle materials (shared across all 4 classes & day/night emission scaling)
 	var veh_body_mat := StandardMaterial3D.new()
 	veh_body_mat.vertex_color_use_as_albedo = true
@@ -273,6 +284,7 @@ func _build_multimeshes() -> void:
 	steam_mat.albedo_color = Color(0.82, 0.88, 0.94, 0.34)
 	steam_mat.roughness = 0.92
 	_steam_mm = _create_mm_node("FactorySteam", unit_sphere, MAX_STEAM, steam_mat, false)
+	_steam_mmi_node = get_node_or_null("FactorySteam") as MultiMeshInstance3D
 
 	# Warehouse Autonomous Delivery Drones
 	var drone_body_mat := StandardMaterial3D.new()
@@ -412,7 +424,14 @@ func set_night_factor(night_0_to_1: float) -> void:
 
 func refresh_from_city_state() -> void:
 	var density_idx: int = AudioManager.env_density if AudioManager != null else 1
+	_cached_density = density_idx
 	var density_mult: float = 0.52 if density_idx == 0 else (1.45 if density_idx == 2 else 1.0)
+	var ped_vis_end: float = 76.0 if density_idx == 0 else (98.0 if density_idx == 1 else 135.0)
+	for pmmi in _ped_mmi_nodes:
+		if is_instance_valid(pmmi):
+			pmmi.visibility_range_end = ped_vis_end
+	if is_instance_valid(_steam_mmi_node):
+		_steam_mmi_node.visibility_range_end = ped_vis_end
 
 	_shop_entrances.clear()
 	_factory_stacks.clear()
@@ -518,7 +537,16 @@ func _process(delta: float) -> void:
 	var step: float = dt * speed_scale
 	_sim_time += step
 
-	_update_pedestrians(step)
+	# Low density preset updates pedestrians on alternating frames (30 Hz with accumulated dt) to halve CPU matrix work
+	if _cached_density == 0:
+		_ped_accum_dt += step
+		_ped_skip_toggle = not _ped_skip_toggle
+		if _ped_skip_toggle:
+			_update_pedestrians(_ped_accum_dt)
+			_ped_accum_dt = 0.0
+	else:
+		_update_pedestrians(step + _ped_accum_dt)
+		_ped_accum_dt = 0.0
 	_update_vehicles(step)
 	if _active_steam_count > 0:
 		_update_steam(step)

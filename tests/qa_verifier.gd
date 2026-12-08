@@ -31,6 +31,9 @@ static func run_all() -> Dictionary:
 		_test_phase13_harbor_and_skyline_assets,
 		_test_phase13_procedural_fallback_parity,
 		_test_phase13_emission_and_skyline_noninteractive,
+		_test_phase14_merged_building_cache_and_isolation,
+		_test_phase14_batched_world_and_quality_presets,
+		_test_phase14_economy_determinism_and_settings_roundtrip,
 	]
 
 	for fn in tests:
@@ -783,4 +786,183 @@ static func _test_phase13_emission_and_skyline_noninteractive() -> Dictionary:
 		"name": "Phase 13 Day/Night Emission & Non-Interactive Batched Skyline",
 		"ok": ok,
 		"detail": "emit=%.2f->%.2f skyline_batches=%d/4 physics_bodies=%d" % [day_e, night_e, batches, physics_count],
+	}
+
+
+static func _test_phase14_merged_building_cache_and_isolation() -> Dictionary:
+	AssetRegistry.force_procedural_fallback = false
+	BuildingMeshBuilder.clear_merged_caches()
+
+	# Two distinct businesses sharing arch_style="retail" must share one cached merged ArrayMesh
+	# while keeping independent per-business surface override materials!
+	var def_a: BusinessDefinition = BusinessCatalog.get_definition("convenience_store")
+	var def_b: BusinessDefinition = BusinessCatalog.get_definition("supermarket")
+	var ha := Node3D.new()
+	var hb := Node3D.new()
+	BuildingMeshBuilder.build_building(ha, def_a, 5)
+	BuildingMeshBuilder.build_building(hb, def_b, 5)
+
+	var mi_a := ha.find_child("MergedBuildingMesh", true, false) as MeshInstance3D
+	var mi_b := hb.find_child("MergedBuildingMesh", true, false) as MeshInstance3D
+	var shared_mesh: bool = (mi_a != null and mi_b != null and mi_a.mesh == mi_b.mesh)
+	var surf_count: int = mi_a.mesh.get_surface_count() if mi_a != null and mi_a.mesh != null else 999
+	var mat_a := mi_a.get_surface_override_material(0) as StandardMaterial3D if mi_a != null else null
+	var mat_b := mi_b.get_surface_override_material(0) as StandardMaterial3D if mi_b != null else null
+	var isolated_mats: bool = (mat_a != null and mat_b != null and mat_a != mat_b and not mat_a.albedo_color.is_equal_approx(mat_b.albedo_color))
+
+	ha.free()
+	hb.free()
+	var cache_entries: int = BuildingMeshBuilder._merged_bldg_cache.size()
+	var ok: bool = (shared_mesh and surf_count >= 2 and surf_count <= 9 and isolated_mats and cache_entries >= 1)
+	return {
+		"name": "Phase 14 Merged Building Mesh Cache & Material Isolation",
+		"ok": ok,
+		"detail": "shared_mesh=%s surfaces=%d isolated_mats=%s cache_entries=%d" % [
+			str(shared_mesh), surf_count, str(isolated_mats), cache_entries
+		],
+	}
+
+
+static func _test_phase14_batched_world_and_quality_presets() -> Dictionary:
+	AssetRegistry.force_procedural_fallback = false
+	GameState.new_game(true)
+	var orig_dens: int = AudioManager.env_density
+
+	var cw := CityWorld.new()
+	cw._setup_lighting_and_sky()
+	cw._build_city_environment()
+	cw._plots_root = Node3D.new()
+	cw.add_child(cw._plots_root)
+	cw._create_interactive_plots()
+	cw._refresh_all_plot_visuals()
+
+	# Verify MultiMesh batching of static environment & harbor/street geometry
+	var required_mm: Array[String] = [
+		"SeawallTrimMM", "AsphaltRoadsMM", "RoadStripsCyanMM", "RoadStripsMagentaMM",
+		"CrosswalksCyanMM", "CrosswalksMagentaMM", "HarborCranesMM", "ShippingContainersMM",
+	]
+	var mm_found: int = 0
+	for nname in required_mm:
+		if cw.find_child(nname, true, false) is MultiMeshInstance3D:
+			mm_found += 1
+
+	# Verify all 48 plots share pad/frame meshes with shadows disabled
+	var plots_opt_ok: int = 0
+	for pid in cw._plot_visuals:
+		var vis: Dictionary = cw._plot_visuals[pid]
+		var pad := vis["pad"] as MeshInstance3D
+		var frame := vis["frame"] as MeshInstance3D
+		if pad != null and frame != null and pad.mesh == cw._plot_pad_mesh and frame.mesh == cw._plot_frame_mesh and pad.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and frame.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			plots_opt_ok += 1
+
+	# Verify Low/Med/High presets meaningfully scale shadows, glow, and skyline visible instances
+	AudioManager.env_density = 0
+	cw._apply_quality_preset()
+	var shadow_low: float = cw._sun_light.directional_shadow_max_distance
+	var glow_low: bool = cw._env_node.environment.glow_enabled
+	var sky_low: int = (cw._skyline_mms[0]["mm"] as MultiMesh).visible_instance_count if not cw._skyline_mms.is_empty() else 0
+
+	AudioManager.env_density = 1
+	cw._apply_quality_preset()
+	var shadow_med: float = cw._sun_light.directional_shadow_max_distance
+	var glow_med: bool = cw._env_node.environment.glow_enabled
+	var sky_med: int = (cw._skyline_mms[0]["mm"] as MultiMesh).visible_instance_count if not cw._skyline_mms.is_empty() else 0
+
+	AudioManager.env_density = 2
+	cw._apply_quality_preset()
+	var shadow_high: float = cw._sun_light.directional_shadow_max_distance
+	var glow_high: bool = cw._env_node.environment.glow_enabled
+	var sky_high: int = (cw._skyline_mms[0]["mm"] as MultiMesh).visible_instance_count if not cw._skyline_mms.is_empty() else 0
+
+	cw.free()
+	AudioManager.env_density = orig_dens
+
+	var ok: bool = (
+		mm_found == required_mm.size()
+		and plots_opt_ok == 48
+		and shadow_low < shadow_med and shadow_med < shadow_high
+		and (not glow_low) and glow_med and glow_high
+		and sky_low < sky_med and sky_med < sky_high
+	)
+	return {
+		"name": "Phase 14 Batched Environment, Plot Grid & Quality Preset Scaling",
+		"ok": ok,
+		"detail": "mm=%d/%d plots=%d/48 shadow=%.0f/%.0f/%.0f glow=%s/%s/%s sky=%d/%d/%d" % [
+			mm_found, required_mm.size(), plots_opt_ok,
+			shadow_low, shadow_med, shadow_high,
+			str(glow_low), str(glow_med), str(glow_high),
+			sky_low, sky_med, sky_high
+		],
+	}
+
+
+static func _test_phase14_economy_determinism_and_settings_roundtrip() -> Dictionary:
+	var orig_dens: int = AudioManager.env_density
+	var orig_dn: bool = AudioManager.day_night_enabled
+	var orig_vfx: bool = AudioManager.vfx_enabled
+
+	# Run identical seeded 48-hour empire simulation on Low (day/night OFF) vs High (day/night ON)
+	var runs: Array[Dictionary] = []
+	for cfg in [{"dens": 0, "dn": false}, {"dens": 2, "dn": true}]:
+		seed(202614)
+		AudioManager.env_density = int(cfg["dens"])
+		AudioManager.day_night_enabled = bool(cfg["dn"])
+		GameState.new_game(true)
+		GameState.current_stage = 4
+		GameState.add_cash(250_000.0, false)
+		GameState.unlock_district("harbor_industrial")
+		GameState.purchase_plot("harbor_industrial_0_0")
+		GameState.purchase_plot("harbor_industrial_1_0")
+		GameState.purchase_plot("neon_quarter_1_0")
+		GameState.construct_building("neon_quarter_0_0", "convenience_store")
+		GameState.construct_building("neon_quarter_1_0", "residential_tower")
+		GameState.construct_building("harbor_industrial_0_0", "warehouse")
+		GameState.construct_building("harbor_industrial_1_0", "farm")
+		for pid in ["neon_quarter_0_0", "neon_quarter_1_0", "harbor_industrial_0_0", "harbor_industrial_1_0"]:
+			GameState.quick_hire_for_plot(pid)
+			GameState.quick_hire_for_plot(pid)
+		GameState.upgrade_building("neon_quarter_0_0")
+		ProgressionManager.unlock_research("lean_ops")
+		EconomyManager.debug_simulate_hours(48)
+		runs.append({
+			"cash": GameState.cash,
+			"rev": GameState.lifetime_revenue,
+			"rp": GameState.research_points,
+			"days": GameState.daily_history.size(),
+			"val": GameState.get_total_valuation(),
+		})
+
+	# Settings round-trip check across all visual/performance toggles
+	AudioManager.env_density = 0
+	AudioManager.day_night_enabled = false
+	AudioManager.vfx_enabled = false
+	AudioManager.save_settings()
+	AudioManager.env_density = 2
+	AudioManager.day_night_enabled = true
+	AudioManager.vfx_enabled = true
+	AudioManager.load_settings()
+	var settings_ok: bool = (AudioManager.env_density == 0 and not AudioManager.day_night_enabled and not AudioManager.vfx_enabled)
+
+	# Restore settings cleanly
+	AudioManager.env_density = orig_dens
+	AudioManager.day_night_enabled = orig_dn
+	AudioManager.vfx_enabled = orig_vfx
+	AudioManager.save_settings()
+
+	var r0: Dictionary = runs[0]
+	var r1: Dictionary = runs[1]
+	var det_ok: bool = (
+		is_equal_approx(float(r0["cash"]), float(r1["cash"]))
+		and is_equal_approx(float(r0["rev"]), float(r1["rev"]))
+		and is_equal_approx(float(r0["rp"]), float(r1["rp"]))
+		and int(r0["days"]) == 2 and int(r1["days"]) == 2
+		and is_equal_approx(float(r0["val"]), float(r1["val"]))
+	)
+	var ok: bool = det_ok and settings_ok
+	return {
+		"name": "Phase 14 Economy Determinism Across Quality Presets & Settings",
+		"ok": ok,
+		"detail": "det_match=%s cash=%.0f rev=%.0f days=%d settings_rt=%s" % [
+			str(det_ok), float(r0["cash"]), float(r0["rev"]), int(r0["days"]), str(settings_ok)
+		],
 	}

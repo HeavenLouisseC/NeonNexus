@@ -45,6 +45,7 @@ func setup(p_plot_id: String, p_business_id: String, p_level: int, animate_spawn
 	_status_label.pixel_size = 0.013
 	_status_label.outline_size = 10
 	_status_label.outline_modulate = Color(0.03, 0.05, 0.1, 0.95)
+	_status_label.visibility_range_end = 96.0
 	_status_label.visible = false
 	add_child(_status_label)
 
@@ -56,6 +57,7 @@ func setup(p_plot_id: String, p_business_id: String, p_level: int, animate_spawn
 	_level_label.outline_size = 8
 	_level_label.outline_modulate = Color(0.03, 0.05, 0.1, 0.9)
 	_level_label.modulate = Color(0.88, 0.96, 1.0, 0.92)
+	_level_label.visibility_range_end = 74.0
 	add_child(_level_label)
 
 	rebuild_visuals(p_level, animate_spawn, false)
@@ -76,6 +78,8 @@ func rebuild_visuals(new_level: int, animate: bool = true, is_upgrade: bool = fa
 	roof_height = BuildingMeshBuilder.build_building(_visual_root, def, current_level)
 	_holo_rotor = _visual_root.find_child("*HoloRotor*", true, false) as Node3D
 	_activity_rotor = _visual_root.find_child("*ActivityRotor*", true, false) as Node3D
+	# Disable idle per-frame _process() on buildings without animated rotors!
+	set_process(_holo_rotor != null or _activity_rotor != null)
 
 	_level_label.text = "%s  Lv.%d" % [def.display_name, current_level]
 	_level_label.position = Vector3(0.0, roof_height + 1.15, 0.0)
@@ -93,12 +97,7 @@ func _spawn_ring_burst(col: Color, celebrate_sparkles: bool) -> void:
 	if _fx_root == null or not is_inside_tree():
 		return
 	var ring := MeshInstance3D.new()
-	var tmesh := TorusMesh.new()
-	tmesh.inner_radius = 2.9
-	tmesh.outer_radius = 3.25
-	tmesh.rings = 16
-	tmesh.ring_segments = 8
-	ring.mesh = tmesh
+	ring.mesh = BuildingMeshBuilder._get_torus(2.9, 3.25)
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_color = Color(col.r, col.g, col.b, 0.85)

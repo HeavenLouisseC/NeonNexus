@@ -17,7 +17,7 @@ var _fx_root: Node3D
 var _ghost_root: Node3D
 var living_sim: LivingCitySim
 
-var _plot_visuals: Dictionary = {} # plot_id -> {pad_mesh, frame_mesh, body, label}
+var _plot_visuals: Dictionary = {} # plot_id -> {pad, frame, label, body}
 var _building_nodes: Dictionary = {} # plot_id -> BuildingInstance
 var _lamp_mats: Array[StandardMaterial3D] = []
 var _skyline_glow_mats: Array[StandardMaterial3D] = []
@@ -28,7 +28,14 @@ var _ghost_business_id: String = ""
 var _last_ghost_valid: bool = false
 var _pulse_time: float = 0.0
 var _env_unit_box: BoxMesh = null
+var _plot_pad_mesh: BoxMesh = null
+var _plot_frame_mesh: ArrayMesh = null
 var _env_mat_cache: Dictionary = {}
+var _prepared_prop_cache: Dictionary = {}
+var _skyline_mms: Array[Dictionary] = [] # [{mm: MultiMesh, max_count: int}]
+var _detail_prop_nodes: Array[GeometryInstance3D] = []
+var _last_lit_hour: float = -999.0
+var _last_lit_enabled: bool = true
 var custom_props_loaded: int = 0
 var custom_skyline_batches: int = 0
 
@@ -67,7 +74,8 @@ func _ready() -> void:
 	if demo_city_mode:
 		_populate_demo_skyline()
 		living_sim.setup(true)
-		_update_day_night_lighting(20.5) # Iconic synthwave neon dusk for Main Menu!
+		_apply_quality_preset()
+		_update_day_night_lighting(20.5, true) # Iconic synthwave neon dusk for Main Menu!
 		return
 
 	_create_interactive_plots()
@@ -75,7 +83,8 @@ func _ready() -> void:
 	_refresh_all_plot_visuals()
 	living_sim.setup(false)
 	_connect_signals()
-	_update_day_night_lighting(GameState.hour)
+	_apply_quality_preset()
+	_update_day_night_lighting(GameState.hour, true)
 
 
 func _connect_signals() -> void:
@@ -88,11 +97,12 @@ func _connect_signals() -> void:
 	GameState.placement_mode_changed.connect(_on_placement_mode_changed)
 	GameState.floating_cash_requested.connect(_on_floating_cash_requested)
 	GameState.economy_updated.connect(_on_economy_updated)
-	GameState.time_updated.connect(func(_d: int, h: float): _update_day_night_lighting(h))
+	GameState.time_updated.connect(func(_d: int, h: float): _update_day_night_lighting(h, false))
 	GameState.game_loaded.connect(_on_state_rebuilt)
 	GameState.game_reset.connect(_on_state_rebuilt)
 	AudioManager.settings_changed.connect(func():
-		_update_day_night_lighting(GameState.hour)
+		_apply_quality_preset()
+		_update_day_night_lighting(GameState.hour, true)
 		if living_sim != null:
 			living_sim.refresh_from_city_state()
 	)
@@ -104,7 +114,8 @@ func _on_state_rebuilt() -> void:
 	_clear_ghost()
 	if living_sim != null:
 		living_sim.refresh_from_city_state()
-	_update_day_night_lighting(GameState.hour)
+	_apply_quality_preset()
+	_update_day_night_lighting(GameState.hour, true)
 
 
 func _setup_lighting_and_sky() -> void:
@@ -144,12 +155,43 @@ func _setup_lighting_and_sky() -> void:
 	add_child(_sun_light)
 
 
-func _update_day_night_lighting(hour: float) -> void:
+func _apply_quality_preset() -> void:
+	var density: int = AudioManager.env_density if AudioManager != null else 1
+	if _sun_light != null:
+		_sun_light.directional_shadow_max_distance = 76.0 if density == 0 else (112.0 if density == 1 else 135.0)
+	if _env_node != null and _env_node.environment != null:
+		var env: Environment = _env_node.environment
+		env.glow_enabled = (density >= 1)
+		env.glow_intensity = 0.24 if density == 1 else 0.28
+	var sky_frac: float = 0.60 if density == 0 else (0.85 if density == 1 else 1.0)
+	for entry in _skyline_mms:
+		var mm: MultiMesh = entry["mm"] as MultiMesh
+		if mm != null:
+			var max_c: int = int(entry["max_count"])
+			mm.visible_instance_count = clampi(int(round(float(max_c) * sky_frac)), 4, max_c)
+	var detail_dist: float = 74.0 if density == 0 else (105.0 if density == 1 else 145.0)
+	for node in _detail_prop_nodes:
+		if is_instance_valid(node):
+			node.visibility_range_end = detail_dist
+	var tag_dist: float = 74.0 if density == 0 else (92.0 if density == 1 else 120.0)
+	for pid in _plot_visuals:
+		var lbl: Label3D = _plot_visuals[pid].get("label", null) as Label3D
+		if is_instance_valid(lbl):
+			lbl.visibility_range_end = tag_dist
+
+
+func _update_day_night_lighting(hour: float, force: bool = false) -> void:
 	if _sun_light == null or _env_node == null:
 		return
+	var dn_enabled: bool = demo_city_mode or (AudioManager != null and AudioManager.day_night_enabled)
+	var eff_hour: float = hour if dn_enabled else 14.0
+	if not force and dn_enabled == _last_lit_enabled and absf(eff_hour - _last_lit_hour) < 0.16:
+		return
+	_last_lit_hour = eff_hour
+	_last_lit_enabled = dn_enabled
+
 	var env: Environment = _env_node.environment
 	var sky_mat := env.sky.sky_material as ProceduralSkyMaterial
-	var eff_hour: float = hour if (demo_city_mode or AudioManager.day_night_enabled) else 14.0
 
 	# Smooth daylight factor: 0 at midnight, 1 at midday, vibrant synthwave dusk around 18-20h
 	var day_curve: float = clampf(sin(((eff_hour - 6.0) / 24.0) * TAU) * 0.5 + 0.5, 0.0, 1.0)
@@ -182,7 +224,7 @@ func _update_day_night_lighting(hour: float) -> void:
 
 	# Dynamic dusk/night illumination for building windows, neon signs, streetlamps & vehicle headlights!
 	var night_factor: float = clampf(1.0 - day_curve + dusk_factor * 0.35, 0.0, 1.0)
-	BuildingMeshBuilder.set_night_factor(night_factor)
+	BuildingMeshBuilder.set_night_factor(night_factor, force)
 	if living_sim != null:
 		living_sim.set_night_factor(night_factor)
 	var lamp_energy: float = lerpf(0.45, 2.75, night_factor)
@@ -212,6 +254,16 @@ func _cached_env_mat(color: Color, roughness: float = 0.75, metallic: float = 0.
 
 
 func _prepare_prop_mesh(src: Mesh, overrides: Dictionary) -> Mesh:
+	var key_parts: PackedStringArray = PackedStringArray([str(src.get_instance_id())])
+	var prefixes: Array = overrides.keys()
+	prefixes.sort()
+	for p in prefixes:
+		var om: Material = overrides[p] as Material
+		key_parts.append("%s=%d" % [str(p), om.get_instance_id() if om != null else 0])
+	var ckey: String = "|".join(key_parts)
+	if _prepared_prop_cache.has(ckey):
+		return _prepared_prop_cache[ckey] as Mesh
+
 	var dup: Mesh = src.duplicate() as Mesh
 	for s in range(dup.get_surface_count()):
 		var sm: Material = dup.surface_get_material(s)
@@ -222,6 +274,7 @@ func _prepare_prop_mesh(src: Mesh, overrides: Dictionary) -> Mesh:
 			if mname == prefix or mname.begins_with(prefix + "."):
 				dup.surface_set_material(s, overrides[prefix])
 				break
+	_prepared_prop_cache[ckey] = dup
 	return dup
 
 
@@ -240,7 +293,7 @@ func _spawn_custom_prop(parent: Node3D, prop_id: String, pos: Vector3, rot_y_deg
 	return true
 
 
-func _spawn_batched_prop_mm(parent: Node3D, node_name: String, prop_id: String, transforms: Array[Transform3D], overrides: Dictionary) -> bool:
+func _spawn_batched_prop_mm(parent: Node3D, node_name: String, prop_id: String, transforms: Array[Transform3D], overrides: Dictionary, instance_colors: Array[Color] = [], is_detail_lod: bool = false) -> bool:
 	var src_mesh: Mesh = AssetRegistry.get_prop_mesh(prop_id)
 	if src_mesh == null or transforms.is_empty():
 		return false
@@ -249,14 +302,39 @@ func _spawn_batched_prop_mm(parent: Node3D, node_name: String, prop_id: String, 
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
+	var use_col: bool = (instance_colors.size() == transforms.size())
+	mm.use_colors = use_col
 	mm.instance_count = transforms.size()
 	mm.mesh = _prepare_prop_mesh(src_mesh, overrides)
 	for i in range(transforms.size()):
 		mm.set_instance_transform(i, transforms[i])
+		if use_col:
+			mm.set_instance_color(i, instance_colors[i])
 	mmi.multimesh = mm
 	parent.add_child(mmi)
+	if is_detail_lod:
+		_detail_prop_nodes.append(mmi)
 	custom_props_loaded += 1
 	return true
+
+
+func _make_box_mm(parent: Node3D, node_name: String, transforms: Array[Transform3D], mat: Material) -> MultiMeshInstance3D:
+	if _env_unit_box == null:
+		_env_unit_box = BoxMesh.new()
+		_env_unit_box.size = Vector3.ONE
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = node_name
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.material_override = mat
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.instance_count = transforms.size()
+	mm.mesh = _env_unit_box
+	for i in range(transforms.size()):
+		mm.set_instance_transform(i, transforms[i])
+	mmi.multimesh = mm
+	parent.add_child(mmi)
+	return mmi
 
 
 func _make_box_mesh(parent: Node3D, size: Vector3, pos: Vector3, color: Color, roughness: float = 0.75, metallic: float = 0.08, emit: Color = Color.BLACK, emit_energy: float = 0.0, shadows: bool = false) -> MeshInstance3D:
@@ -283,11 +361,15 @@ func _build_city_environment() -> void:
 
 	# 2. Raised City Island Foundation Deck
 	_make_box_mesh(env_root, Vector3(96.0, 1.6, 80.0), Vector3(0.0, -0.82, 0.0), Color(0.10, 0.13, 0.20), 0.82, 0.12)
-	# Glowing Seawall Perimeter Trim
-	_make_box_mesh(env_root, Vector3(96.5, 0.16, 0.35), Vector3(0.0, -0.05, 40.0), Color(0.0, 0.85, 0.95), 0.2, 0.1, Color(0.0, 0.85, 0.95), 1.4)
-	_make_box_mesh(env_root, Vector3(96.5, 0.16, 0.35), Vector3(0.0, -0.05, -40.0), Color(0.0, 0.85, 0.95), 0.2, 0.1, Color(0.0, 0.85, 0.95), 1.4)
-	_make_box_mesh(env_root, Vector3(0.35, 0.16, 80.5), Vector3(48.0, -0.05, 0.0), Color(0.0, 0.85, 0.95), 0.2, 0.1, Color(0.0, 0.85, 0.95), 1.4)
-	_make_box_mesh(env_root, Vector3(0.35, 0.16, 80.5), Vector3(-48.0, -0.05, 0.0), Color(0.0, 0.85, 0.95), 0.2, 0.1, Color(0.0, 0.85, 0.95), 1.4)
+	# Glowing Seawall Perimeter Trim (MultiMesh-batched: 4 edges -> 1 draw call)
+	var seawall_mat := _cached_env_mat(Color(0.0, 0.85, 0.95), 0.2, 0.1, Color(0.0, 0.85, 0.95), 1.4)
+	var seawall_xforms: Array[Transform3D] = [
+		Transform3D(Basis.from_scale(Vector3(96.5, 0.16, 0.35)), Vector3(0.0, -0.05, 40.0)),
+		Transform3D(Basis.from_scale(Vector3(96.5, 0.16, 0.35)), Vector3(0.0, -0.05, -40.0)),
+		Transform3D(Basis.from_scale(Vector3(0.35, 0.16, 80.5)), Vector3(48.0, -0.05, 0.0)),
+		Transform3D(Basis.from_scale(Vector3(0.35, 0.16, 80.5)), Vector3(-48.0, -0.05, 0.0)),
+	]
+	_make_box_mm(env_root, "SeawallTrimMM", seawall_xforms, seawall_mat)
 
 	# 3. Subtle District Base Tinting Pads (Quadrants)
 	_make_box_mesh(env_root, Vector3(41.0, 0.06, 33.5), Vector3(-24.5, -0.01, 20.75), Color(0.11, 0.16, 0.23), 0.85) # Neon Quarter
@@ -295,22 +377,28 @@ func _build_city_environment() -> void:
 	_make_box_mesh(env_root, Vector3(41.0, 0.06, 33.5), Vector3(24.5, -0.01, 20.75), Color(0.14, 0.12, 0.22), 0.85) # Midtown Plaza
 	_make_box_mesh(env_root, Vector3(41.0, 0.06, 33.5), Vector3(24.5, -0.01, -20.75), Color(0.10, 0.14, 0.24), 0.85) # Apex Tech Spire
 
-	# 4. Grand Asphalt Boulevards (X=0, Z=0) & Secondary District Streets
-	var road_col := Color(0.06, 0.07, 0.10)
-	_make_box_mesh(env_root, Vector3(7.6, 0.08, 78.0), Vector3(0.0, 0.0, 0.0), road_col, 0.90)
-	_make_box_mesh(env_root, Vector3(94.0, 0.08, 7.6), Vector3(0.0, 0.0, 0.0), road_col, 0.90)
-	# Secondary cross streets between city blocks
-	for sx in [-23.25, 23.25]:
-		_make_box_mesh(env_root, Vector3(3.8, 0.07, 75.0), Vector3(sx, 0.0, 0.0), road_col, 0.90)
-	for sz in [-23.25, 23.25]:
-		_make_box_mesh(env_root, Vector3(90.0, 0.07, 3.8), Vector3(0.0, 0.0, sz), road_col, 0.90)
+	# 4. Grand Asphalt Boulevards (X=0, Z=0) & Secondary District Streets (Batched: 6 roads -> 1 draw call)
+	var road_mat := _cached_env_mat(Color(0.06, 0.07, 0.10), 0.90)
+	var road_xforms: Array[Transform3D] = [
+		Transform3D(Basis.from_scale(Vector3(7.6, 0.08, 78.0)), Vector3(0.0, 0.0, 0.0)),
+		Transform3D(Basis.from_scale(Vector3(94.0, 0.08, 7.6)), Vector3(0.0, 0.0, 0.0)),
+		Transform3D(Basis.from_scale(Vector3(3.8, 0.07, 75.0)), Vector3(-23.25, 0.0, 0.0)),
+		Transform3D(Basis.from_scale(Vector3(3.8, 0.07, 75.0)), Vector3(23.25, 0.0, 0.0)),
+		Transform3D(Basis.from_scale(Vector3(90.0, 0.07, 3.8)), Vector3(0.0, 0.0, -23.25)),
+		Transform3D(Basis.from_scale(Vector3(90.0, 0.07, 3.8)), Vector3(0.0, 0.0, 23.25)),
+	]
+	_make_box_mm(env_root, "AsphaltRoadsMM", road_xforms, road_mat)
 
-	# Glowing Lane Center Strips along Main Boulevards
+	# Glowing Lane Center Strips along Main Boulevards (Batched: 32 strips -> 2 draw calls)
+	var cyan_strip_xforms: Array[Transform3D] = []
+	var mag_strip_xforms: Array[Transform3D] = []
 	for i in range(-9, 10):
 		if abs(i) <= 1:
 			continue
-		_make_box_mesh(env_root, Vector3(0.16, 0.09, 2.2), Vector3(0.0, 0.01, float(i) * 4.0), Color(0.0, 0.88, 1.0), 0.2, 0.0, Color(0.0, 0.88, 1.0), 1.6)
-		_make_box_mesh(env_root, Vector3(2.2, 0.09, 0.16), Vector3(float(i) * 4.6, 0.01, 0.0), Color(0.95, 0.35, 0.88), 0.2, 0.0, Color(0.95, 0.35, 0.88), 1.6)
+		cyan_strip_xforms.append(Transform3D(Basis.from_scale(Vector3(0.16, 0.09, 2.2)), Vector3(0.0, 0.01, float(i) * 4.0)))
+		mag_strip_xforms.append(Transform3D(Basis.from_scale(Vector3(2.2, 0.09, 0.16)), Vector3(float(i) * 4.6, 0.01, 0.0)))
+	_make_box_mm(env_root, "RoadStripsCyanMM", cyan_strip_xforms, _cached_env_mat(Color(0.0, 0.88, 1.0), 0.2, 0.0, Color(0.0, 0.88, 1.0), 1.6))
+	_make_box_mm(env_root, "RoadStripsMagentaMM", mag_strip_xforms, _cached_env_mat(Color(0.95, 0.35, 0.88), 0.2, 0.0, Color(0.95, 0.35, 0.88), 1.6))
 
 	# 5. Central Neon Nexus Plaza Monument at (0, 0, 0)
 	var plaza := Node3D.new()
@@ -429,16 +517,25 @@ func _build_city_environment() -> void:
 		for xf in tree_xforms:
 			_spawn_stylized_tree(env_root, xf.origin)
 
-	# Illuminated Crosswalk Zebra Strips around Central Plaza
+	# Illuminated Crosswalk Zebra Strips around Central Plaza (Batched: 16 strips -> 2 draw calls)
+	var cw_cyan_xforms: Array[Transform3D] = []
+	var cw_mag_xforms: Array[Transform3D] = []
 	for cw in [-1.8, -0.6, 0.6, 1.8]:
-		_make_box_mesh(env_root, Vector3(0.45, 0.09, 1.3), Vector3(cw, 0.01, 5.2), Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.45, 0.85, 1.0), 0.55)
-		_make_box_mesh(env_root, Vector3(0.45, 0.09, 1.3), Vector3(cw, 0.01, -5.2), Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.45, 0.85, 1.0), 0.55)
-		_make_box_mesh(env_root, Vector3(1.3, 0.09, 0.45), Vector3(5.2, 0.01, cw), Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.95, 0.45, 0.88), 0.55)
-		_make_box_mesh(env_root, Vector3(1.3, 0.09, 0.45), Vector3(-5.2, 0.01, cw), Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.95, 0.45, 0.88), 0.55)
+		cw_cyan_xforms.append(Transform3D(Basis.from_scale(Vector3(0.45, 0.09, 1.3)), Vector3(cw, 0.01, 5.2)))
+		cw_cyan_xforms.append(Transform3D(Basis.from_scale(Vector3(0.45, 0.09, 1.3)), Vector3(cw, 0.01, -5.2)))
+		cw_mag_xforms.append(Transform3D(Basis.from_scale(Vector3(1.3, 0.09, 0.45)), Vector3(5.2, 0.01, cw)))
+		cw_mag_xforms.append(Transform3D(Basis.from_scale(Vector3(1.3, 0.09, 0.45)), Vector3(-5.2, 0.01, cw)))
+	_make_box_mm(env_root, "CrosswalksCyanMM", cw_cyan_xforms, _cached_env_mat(Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.45, 0.85, 1.0), 0.55))
+	_make_box_mm(env_root, "CrosswalksMagentaMM", cw_mag_xforms, _cached_env_mat(Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.95, 0.45, 0.88), 0.55))
 
-	# Harbor Industrial Waterfront Freight Piers, Ship-to-Shore Cranes, Reach-Stackers & Stacked Shipping Containers
+	# Harbor Industrial Waterfront Freight Piers, Ship-to-Shore Cranes, Reach-Stackers & Stacked Shipping Containers (MultiMesh-batched!)
 	var container_cols: Array[Color] = [Color(0.92, 0.45, 0.16), Color(0.14, 0.56, 0.64), Color(0.88, 0.72, 0.18)]
 	var cont_dark := _cached_env_mat(Color(0.14, 0.16, 0.20), 0.65, 0.35)
+	var cont_vcol := StandardMaterial3D.new()
+	cont_vcol.vertex_color_use_as_albedo = true
+	cont_vcol.roughness = 0.56
+	cont_vcol.metallic = 0.22
+
 	var crane_beacon := _cached_env_mat(Color(1.0, 0.75, 0.18), 0.2, 0.0, Color(1.0, 0.75, 0.18), 2.1)
 	var crane_mats: Dictionary = {
 		"Mat_PropDark": _cached_env_mat(Color(0.14, 0.17, 0.23), 0.65, 0.32),
@@ -447,31 +544,49 @@ func _build_city_environment() -> void:
 		"Mat_PropGlass": _cached_env_mat(Color(0.14, 0.34, 0.52), 0.16, 0.55, Color(0.14, 0.42, 0.62), 0.40),
 		"Mat_PropNeon": crane_beacon,
 	}
-	var any_custom_crane: bool = false
-	for pier_idx in range(2):
-		var pier_x: float = -34.0 if pier_idx == 0 else -18.0
-		_make_box_mesh(env_root, Vector3(5.6, 0.65, 8.2), Vector3(pier_x, -0.5, -43.5), Color(0.14, 0.17, 0.24), 0.8)
-		# Bespoke Blender Ship-to-Shore Gantry Crane (boom reaches -Z North over Neon Bay water!) with procedural fallback
-		if _spawn_custom_prop(env_root, "harbor_crane", Vector3(pier_x - 1.15, -0.18, -43.2), 0.0, crane_mats):
-			any_custom_crane = true
-		else:
+	var pier_xforms: Array[Transform3D] = [
+		Transform3D(Basis.from_scale(Vector3(5.6, 0.65, 8.2)), Vector3(-34.0, -0.5, -43.5)),
+		Transform3D(Basis.from_scale(Vector3(5.6, 0.65, 8.2)), Vector3(-18.0, -0.5, -43.5)),
+	]
+	_make_box_mm(env_root, "HarborPiersMM", pier_xforms, _cached_env_mat(Color(0.14, 0.17, 0.24), 0.8))
+
+	var crane_xforms: Array[Transform3D] = [
+		Transform3D(Basis.IDENTITY, Vector3(-35.15, -0.18, -43.2)),
+		Transform3D(Basis.IDENTITY, Vector3(-19.15, -0.18, -43.2)),
+	]
+	var cranes_ok := _spawn_batched_prop_mm(env_root, "HarborCranesMM", "harbor_crane", crane_xforms, crane_mats)
+	if cranes_ok:
+		if not _lamp_mats.has(crane_beacon):
+			_lamp_mats.append(crane_beacon)
+	else:
+		for pier_x in [-34.0, -18.0]:
 			_make_box_mesh(env_root, Vector3(0.55, 5.4, 0.55), Vector3(pier_x - 1.5, 2.3, -44.2), Color(0.85, 0.62, 0.16), 0.45, 0.35)
 			_make_box_mesh(env_root, Vector3(5.6, 0.45, 0.55), Vector3(pier_x + 0.5, 4.9, -44.2), Color(0.95, 0.72, 0.18), 0.4, 0.35)
 			_make_box_mesh(env_root, Vector3(0.35, 0.35, 0.35), Vector3(pier_x - 1.5, 5.25, -44.2), Color(1.0, 0.75, 0.18), 0.2, 0.0, Color(1.0, 0.75, 0.18), 1.8)
-		# Stacked colorful corrugated cargo containers on pier (custom Blender prop with procedural fallback!)
-		var c1_ok := _spawn_custom_prop(env_root, "shipping_container", Vector3(pier_x + 1.4, -0.18, -42.6), 0.0, {
-			"Mat_PropBase": _cached_env_mat(container_cols[pier_idx % 3], 0.56, 0.22),
-			"Mat_PropDark": cont_dark,
-		})
-		var c2_ok := _spawn_custom_prop(env_root, "shipping_container", Vector3(pier_x + 1.4, 0.96, -42.8), 6.0, {
-			"Mat_PropBase": _cached_env_mat(container_cols[(pier_idx + 1) % 3], 0.56, 0.22),
-			"Mat_PropDark": cont_dark,
-		})
-		if not (c1_ok and c2_ok):
+
+	# All 7 Harbor cargo containers (4 pier + 3 apron) batched into 1 vertex-colored MultiMesh (14 -> 2 draw calls)
+	var cont_xforms: Array[Transform3D] = [
+		Transform3D(Basis.IDENTITY, Vector3(-32.6, -0.18, -42.6)),
+		Transform3D(Basis(Vector3.UP, deg_to_rad(6.0)), Vector3(-32.6, 0.96, -42.8)),
+		Transform3D(Basis.IDENTITY, Vector3(-16.6, -0.18, -42.6)),
+		Transform3D(Basis(Vector3.UP, deg_to_rad(6.0)), Vector3(-16.6, 0.96, -42.8)),
+		Transform3D(Basis(Vector3.UP, deg_to_rad(90.0)), Vector3(-39.6, 0.0, -38.1)),
+		Transform3D(Basis(Vector3.UP, deg_to_rad(86.0)), Vector3(-39.6, 1.14, -38.1)),
+		Transform3D(Basis(Vector3.UP, deg_to_rad(90.0)), Vector3(-16.4, 0.0, -38.2)),
+	]
+	var cont_colors: Array[Color] = [
+		container_cols[0], container_cols[1], container_cols[1], container_cols[2],
+		container_cols[1], container_cols[0], container_cols[2],
+	]
+	var cont_ok := _spawn_batched_prop_mm(env_root, "ShippingContainersMM", "shipping_container", cont_xforms, {
+		"Mat_PropBase": cont_vcol,
+		"Mat_PropDark": cont_dark,
+	}, cont_colors)
+	if not cont_ok:
+		for pier_idx in range(2):
+			var pier_x: float = -34.0 if pier_idx == 0 else -18.0
 			_make_box_mesh(env_root, Vector3(1.4, 1.1, 2.8), Vector3(pier_x + 1.4, 0.4, -42.6), container_cols[pier_idx % 3], 0.6, 0.2)
 			_make_box_mesh(env_root, Vector3(1.4, 1.1, 2.8), Vector3(pier_x + 1.4, 1.52, -42.8), container_cols[(pier_idx + 1) % 3], 0.6, 0.2)
-	if any_custom_crane and not _lamp_mats.has(crane_beacon):
-		_lamp_mats.append(crane_beacon)
 
 	# Harbor Waterfront Apron Terminal Activity (strictly clear of Harbor plots z>=-32.4, label z=-36.2 & road x=-23.25±1.9!)
 	var stacker_mats: Dictionary = {
@@ -481,18 +596,11 @@ func _build_city_environment() -> void:
 		"Mat_PropGlass": _cached_env_mat(Color(0.14, 0.34, 0.52), 0.16, 0.55, Color(0.14, 0.42, 0.62), 0.35),
 		"Mat_PropNeon": crane_beacon,
 	}
-	_spawn_custom_prop(env_root, "container_stacker", Vector3(-28.4, 0.0, -37.9), 68.0, stacker_mats)
-	_spawn_custom_prop(env_root, "container_stacker", Vector3(-9.6, 0.0, -38.1), -72.0, stacker_mats)
-	# Reuse existing shipping container prop cleanly along northern Harbor seawall apron
-	_spawn_custom_prop(env_root, "shipping_container", Vector3(-39.6, 0.0, -38.1), 90.0, {
-		"Mat_PropBase": _cached_env_mat(container_cols[1], 0.56, 0.22), "Mat_PropDark": cont_dark
-	})
-	_spawn_custom_prop(env_root, "shipping_container", Vector3(-39.6, 1.14, -38.1), 86.0, {
-		"Mat_PropBase": _cached_env_mat(container_cols[0], 0.56, 0.22), "Mat_PropDark": cont_dark
-	})
-	_spawn_custom_prop(env_root, "shipping_container", Vector3(-16.4, 0.0, -38.2), 90.0, {
-		"Mat_PropBase": _cached_env_mat(container_cols[2], 0.56, 0.22), "Mat_PropDark": cont_dark
-	})
+	var stacker_xforms: Array[Transform3D] = [
+		Transform3D(Basis(Vector3.UP, deg_to_rad(68.0)), Vector3(-28.4, 0.0, -37.9)),
+		Transform3D(Basis(Vector3.UP, deg_to_rad(-72.0)), Vector3(-9.6, 0.0, -38.1)),
+	]
+	_spawn_batched_prop_mm(env_root, "ContainerStackersMM", "container_stacker", stacker_xforms, stacker_mats, [], true)
 
 	# District-Specific Landmarks & Street Ambience (Distinct Identity Across All 4 Quadrants!)
 	_build_district_decorations(env_root)
@@ -508,20 +616,24 @@ func _build_city_environment() -> void:
 
 
 func _build_district_decorations(parent: Node3D) -> void:
-	# 1. Neon Quarter (SW): Contoured glowing cyan urban benches & corner gateway pylon
+	# 1. Neon Quarter (SW): Contoured glowing cyan urban benches (Batched MM) & corner gateway pylon
 	var bench_mats: Dictionary = {
 		"Mat_PropBase": _cached_env_mat(Color(0.16, 0.22, 0.30), 0.65, 0.18),
 		"Mat_PropAccent": _cached_env_mat(Color(0.24, 0.34, 0.46), 0.50, 0.28),
 		"Mat_PropDark": _cached_env_mat(Color(0.10, 0.13, 0.19), 0.72, 0.25),
 		"Mat_PropNeon": _cached_env_mat(Color(0.0, 0.90, 1.0), 0.2, 0.0, Color(0.0, 0.90, 1.0), 1.4),
 	}
-	for bz in [12.5, 29.0]:
-		if not _spawn_custom_prop(parent, "bench", Vector3(-4.6, 0.0, bz), 180.0, bench_mats):
+	var bench_xforms: Array[Transform3D] = [
+		Transform3D(Basis(Vector3.UP, deg_to_rad(180.0)), Vector3(-4.6, 0.0, 12.5)),
+		Transform3D(Basis(Vector3.UP, deg_to_rad(180.0)), Vector3(-4.6, 0.0, 29.0)),
+	]
+	if not _spawn_batched_prop_mm(parent, "DistrictBenchesMM", "bench", bench_xforms, bench_mats, [], true):
+		for bz in [12.5, 29.0]:
 			_make_box_mesh(parent, Vector3(0.7, 0.42, 2.0), Vector3(-4.6, 0.21, bz), Color(0.16, 0.22, 0.30), 0.7)
 			_make_box_mesh(parent, Vector3(0.74, 0.08, 2.04), Vector3(-4.6, 0.44, bz), Color(0.0, 0.90, 1.0), 0.2, 0.0, Color(0.0, 0.90, 1.0), 1.3)
 	_spawn_district_pylon(parent, Vector3(-43.8, 0.0, 36.2), Color(0.0, 0.92, 1.0))
 
-	# 2. Harbor Industrial (NW): Automated freight floodlight & cargo telemetry towers + corner pylon
+	# 2. Harbor Industrial (NW): Automated freight floodlight & cargo telemetry towers (Batched MM) + corner pylon
 	var harbor_flood_neon := _cached_env_mat(Color(1.0, 0.74, 0.20), 0.2, 0.0, Color(1.0, 0.74, 0.20), 2.1)
 	if not _lamp_mats.has(harbor_flood_neon):
 		_lamp_mats.append(harbor_flood_neon)
@@ -531,8 +643,12 @@ func _build_district_decorations(parent: Node3D) -> void:
 		"Mat_PropAccent": _cached_env_mat(Color(0.88, 0.66, 0.18), 0.42, 0.36),
 		"Mat_PropNeon": harbor_flood_neon,
 	}
-	for hz in [-12.5, -29.0]:
-		if not _spawn_custom_prop(parent, "harbor_loading_equipment", Vector3(-43.8, 0.0, hz), 0.0, harbor_equip_mats):
+	var flood_xforms: Array[Transform3D] = [
+		Transform3D(Basis.IDENTITY, Vector3(-43.8, 0.0, -12.5)),
+		Transform3D(Basis.IDENTITY, Vector3(-43.8, 0.0, -29.0)),
+	]
+	if not _spawn_batched_prop_mm(parent, "HarborFloodlightsMM", "harbor_loading_equipment", flood_xforms, harbor_equip_mats):
+		for hz in [-12.5, -29.0]:
 			_make_box_mesh(parent, Vector3(0.28, 4.2, 0.28), Vector3(-43.8, 2.1, hz), Color(0.24, 0.24, 0.28), 0.5, 0.4)
 			var flood := _make_box_mesh(parent, Vector3(0.85, 0.32, 0.5), Vector3(-43.5, 4.25, hz), Color(1.0, 0.74, 0.20), 0.2, 0.0, Color(1.0, 0.74, 0.20), 2.1)
 			var fmat := flood.material_override as StandardMaterial3D
@@ -540,7 +656,7 @@ func _build_district_decorations(parent: Node3D) -> void:
 				_lamp_mats.append(fmat)
 	_spawn_district_pylon(parent, Vector3(-43.8, 0.0, -36.2), Color(0.98, 0.76, 0.20))
 
-	# 3. Midtown Plaza (SE): Vibrant magenta-lit holo-billboard kiosks & gateway pylon
+	# 3. Midtown Plaza (SE): Vibrant magenta-lit holo-billboard kiosks (Batched MM) & gateway pylon
 	var kiosk_neon := _cached_env_mat(Color(0.96, 0.28, 0.84), 0.2, 0.0, Color(0.96, 0.28, 0.84), 1.85)
 	if not _lamp_mats.has(kiosk_neon):
 		_lamp_mats.append(kiosk_neon)
@@ -550,13 +666,17 @@ func _build_district_decorations(parent: Node3D) -> void:
 		"Mat_PropDark": _cached_env_mat(Color(0.11, 0.09, 0.16), 0.60, 0.25),
 		"Mat_PropNeon": kiosk_neon,
 	}
-	for mx in [13.0, 33.5]:
-		if not _spawn_custom_prop(parent, "holo_kiosk", Vector3(mx, 0.0, 4.55), 0.0, kiosk_mats):
+	var kiosk_xforms: Array[Transform3D] = [
+		Transform3D(Basis.IDENTITY, Vector3(13.0, 0.0, 4.55)),
+		Transform3D(Basis.IDENTITY, Vector3(33.5, 0.0, 4.55)),
+	]
+	if not _spawn_batched_prop_mm(parent, "HoloKiosksMM", "holo_kiosk", kiosk_xforms, kiosk_mats, [], true):
+		for mx in [13.0, 33.5]:
 			_make_box_mesh(parent, Vector3(0.32, 2.6, 0.32), Vector3(mx, 1.3, 4.55), Color(0.20, 0.14, 0.28), 0.4, 0.3)
 			_make_box_mesh(parent, Vector3(1.85, 1.15, 0.16), Vector3(mx, 2.35, 4.55), Color(0.96, 0.28, 0.84), 0.2, 0.0, Color(0.96, 0.28, 0.84), 1.65)
 	_spawn_district_pylon(parent, Vector3(43.8, 0.0, 36.2), Color(0.96, 0.32, 0.86))
 
-	# 4. Apex Tech Spire (NE): Futuristic cantilevered glass transit shelters & electric-blue pylon
+	# 4. Apex Tech Spire (NE): Futuristic cantilevered glass transit shelters (Batched MM) & electric-blue pylon
 	var shelter_neon := _cached_env_mat(Color(0.28, 0.78, 1.0), 0.2, 0.0, Color(0.28, 0.78, 1.0), 1.95)
 	if not _lamp_mats.has(shelter_neon):
 		_lamp_mats.append(shelter_neon)
@@ -567,8 +687,12 @@ func _build_district_decorations(parent: Node3D) -> void:
 		"Mat_PropGlass": _cached_env_mat(Color(0.14, 0.34, 0.56), 0.16, 0.55, Color(0.12, 0.45, 0.68), 0.45),
 		"Mat_PropNeon": shelter_neon,
 	}
-	for ax in [13.0, 33.5]:
-		if not _spawn_custom_prop(parent, "transit_shelter", Vector3(ax, 0.0, -4.65), 0.0, shelter_mats):
+	var shelter_xforms: Array[Transform3D] = [
+		Transform3D(Basis.IDENTITY, Vector3(13.0, 0.0, -4.65)),
+		Transform3D(Basis.IDENTITY, Vector3(33.5, 0.0, -4.65)),
+	]
+	if not _spawn_batched_prop_mm(parent, "TransitSheltersMM", "transit_shelter", shelter_xforms, shelter_mats, [], true):
+		for ax in [13.0, 33.5]:
 			_make_box_mesh(parent, Vector3(2.4, 0.14, 1.1), Vector3(ax, 2.25, -4.65), Color(0.16, 0.32, 0.52), 0.2, 0.5)
 			_make_box_mesh(parent, Vector3(2.45, 0.08, 0.12), Vector3(ax, 2.32, -4.15), Color(0.28, 0.78, 1.0), 0.2, 0.0, Color(0.28, 0.78, 1.0), 1.9)
 			_make_box_mesh(parent, Vector3(0.14, 2.2, 0.14), Vector3(ax - 1.0, 1.1, -5.0), Color(0.22, 0.28, 0.38), 0.4, 0.5)
@@ -711,6 +835,7 @@ func _build_distant_skyline(parent: Node3D) -> void:
 				mm.set_instance_transform(i, Transform3D(rot, pos))
 			mmi.multimesh = mm
 			parent.add_child(mmi)
+			_skyline_mms.append({"mm": mm, "max_count": count})
 			custom_skyline_batches += 1
 		if custom_skyline_batches == 4:
 			return
@@ -739,12 +864,7 @@ func _spawn_world_ring_pulse(world_pos: Vector3, col: Color, max_scale: float = 
 	if AudioManager != null and not AudioManager.vfx_enabled:
 		return
 	var ring := MeshInstance3D.new()
-	var tmesh := TorusMesh.new()
-	tmesh.inner_radius = 3.2
-	tmesh.outer_radius = 3.6
-	tmesh.rings = 18
-	tmesh.ring_segments = 8
-	ring.mesh = tmesh
+	ring.mesh = BuildingMeshBuilder._get_torus(3.2, 3.6)
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_color = Color(col.r, col.g, col.b, 0.9)
@@ -788,7 +908,32 @@ func _on_district_unlocked(district_id: String) -> void:
 		living_sim.refresh_from_city_state()
 
 
+func _ensure_shared_plot_meshes() -> void:
+	if _plot_pad_mesh == null:
+		_plot_pad_mesh = BoxMesh.new()
+		_plot_pad_mesh.size = Vector3(6.8, 0.14, 6.8)
+	if _plot_frame_mesh == null:
+		# Merge all 4 border strips into 1 shared ArrayMesh (192 border nodes -> 48, zero shadow pass cost!)
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var strips: Array[Dictionary] = [
+			{"s": Vector3(6.95, 0.18, 0.16), "p": Vector3(0.0, 0.12, 3.42)},
+			{"s": Vector3(6.95, 0.18, 0.16), "p": Vector3(0.0, 0.12, -3.42)},
+			{"s": Vector3(0.16, 0.18, 6.95), "p": Vector3(3.42, 0.12, 0.0)},
+			{"s": Vector3(0.16, 0.18, 6.95), "p": Vector3(-3.42, 0.12, 0.0)},
+		]
+		var tmp_box := BoxMesh.new()
+		for sp in strips:
+			tmp_box.size = sp["s"]
+			st.append_from(tmp_box, 0, Transform3D(Basis.IDENTITY, sp["p"]))
+		_plot_frame_mesh = st.commit()
+
+
 func _create_interactive_plots() -> void:
+	_ensure_shared_plot_meshes()
+	var default_pad_mat := _cached_env_mat(Color(0.14, 0.20, 0.28), 0.72, 0.08)
+	var default_frame_mat := _cached_env_mat(Color(0.0, 0.9, 1.0), 0.30, 0.05, Color(0.0, 0.9, 1.0), 1.4)
+
 	for pid in GameState.plots:
 		var p: Dictionary = GameState.plots[pid]
 		var pos: Vector3 = p["position"]
@@ -797,44 +942,24 @@ func _create_interactive_plots() -> void:
 		holder.position = pos
 		_plots_root.add_child(holder)
 
-		# Ground pad visual
+		# Shared ground pad mesh (non-shadow-casting flat ground pad)
 		var pad := MeshInstance3D.new()
-		var pmesh := BoxMesh.new()
-		pmesh.size = Vector3(6.8, 0.14, 6.8)
-		pad.mesh = pmesh
-		var pmat := StandardMaterial3D.new()
-		pmat.albedo_color = Color(0.14, 0.20, 0.28)
-		pmat.roughness = 0.72
-		pad.material_override = pmat
+		pad.name = "Pad"
+		pad.mesh = _plot_pad_mesh
+		pad.material_override = default_pad_mat
 		pad.position = Vector3(0.0, 0.07, 0.0)
+		pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		holder.add_child(pad)
 
-		# Glowing perimeter border frame (4 thin strips)
-		var frame_root := Node3D.new()
-		frame_root.name = "Frame"
-		holder.add_child(frame_root)
-		var fmat := StandardMaterial3D.new()
-		fmat.albedo_color = Color(0.0, 0.9, 1.0, 0.75)
-		fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		fmat.emission_enabled = true
-		fmat.emission = Color(0.0, 0.9, 1.0)
-		fmat.emission_energy_multiplier = 1.4
-		var strips: Array[Dictionary] = [
-			{"s": Vector3(6.95, 0.18, 0.16), "p": Vector3(0.0, 0.12, 3.42)},
-			{"s": Vector3(6.95, 0.18, 0.16), "p": Vector3(0.0, 0.12, -3.42)},
-			{"s": Vector3(0.16, 0.18, 6.95), "p": Vector3(3.42, 0.12, 0.0)},
-			{"s": Vector3(0.16, 0.18, 6.95), "p": Vector3(-3.42, 0.12, 0.0)},
-		]
-		for st in strips:
-			var smi := MeshInstance3D.new()
-			var bm := BoxMesh.new()
-			bm.size = st["s"]
-			smi.mesh = bm
-			smi.material_override = fmat
-			smi.position = st["p"]
-			frame_root.add_child(smi)
+		# Single merged perimeter border frame mesh (1 draw call instead of 4, opaque glowing pass, no shadow cast!)
+		var frame := MeshInstance3D.new()
+		frame.name = "Frame"
+		frame.mesh = _plot_frame_mesh
+		frame.material_override = default_frame_mat
+		frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		holder.add_child(frame)
 
-		# Floating subtle plot tag for empty/purchasable plots
+		# Floating subtle plot tag for empty/purchasable plots (distance-culled for Wide overview clarity!)
 		var lbl := Label3D.new()
 		lbl.name = "PlotTag"
 		lbl.position = Vector3(0.0, 0.55, 0.0)
@@ -843,6 +968,7 @@ func _create_interactive_plots() -> void:
 		lbl.pixel_size = 0.022
 		lbl.outline_size = 6
 		lbl.outline_modulate = Color(0.02, 0.04, 0.09, 0.9)
+		lbl.visibility_range_end = 92.0
 		holder.add_child(lbl)
 
 		# Click collider
@@ -859,9 +985,7 @@ func _create_interactive_plots() -> void:
 
 		_plot_visuals[pid] = {
 			"pad": pad,
-			"pad_mat": pmat,
-			"frame_mat": fmat,
-			"frame_root": frame_root,
+			"frame": frame,
 			"label": lbl,
 			"body": body,
 		}
@@ -881,10 +1005,9 @@ func _refresh_plot_visual(pid: String) -> void:
 	var dinfo: Dictionary = BusinessCatalog.get_district(did)
 	var dcol: Color = dinfo.get("color", Color.CYAN)
 
-	var pmat: StandardMaterial3D = vis["pad_mat"]
-	var fmat: StandardMaterial3D = vis["frame_mat"]
-	var lbl: Label3D = vis["label"]
-	var frame_root: Node3D = vis["frame_root"]
+	var pad: MeshInstance3D = vis["pad"] as MeshInstance3D
+	var frame: MeshInstance3D = vis["frame"] as MeshInstance3D
+	var lbl: Label3D = vis["label"] as Label3D
 
 	var is_selected: bool = (GameState.selected_plot_id == pid)
 	var is_hovered: bool = (_hovered_plot_id == pid)
@@ -893,51 +1016,43 @@ func _refresh_plot_visual(pid: String) -> void:
 	var is_occupied: bool = GameState.buildings.has(pid)
 
 	if is_occupied:
-		pmat.albedo_color = Color(0.11, 0.14, 0.20)
-		pmat.emission_enabled = false
+		pad.material_override = _cached_env_mat(Color(0.11, 0.14, 0.20), 0.72, 0.08)
 		lbl.visible = false
 		if is_selected or is_hovered:
-			frame_root.visible = true
+			frame.visible = true
 			var hl: Color = Color(1.0, 0.92, 0.35) if is_selected else Color(0.4, 0.95, 1.0)
-			fmat.albedo_color = Color(hl.r, hl.g, hl.b, 0.95)
-			fmat.emission = hl
-			fmat.emission_energy_multiplier = 2.6 if is_selected else 1.8
+			frame.material_override = _cached_env_mat(hl, 0.25, 0.05, hl, 2.6 if is_selected else 1.8)
 		else:
-			frame_root.visible = false
+			frame.visible = false
 	elif is_owned:
 		# Owned empty plot: bright inviting emerald-cyan ready to build!
-		pmat.albedo_color = Color(0.08, 0.28, 0.26)
-		pmat.emission_enabled = true
-		pmat.emission = Color(0.08, 0.75, 0.56)
-		pmat.emission_energy_multiplier = 0.55 if (is_selected or is_hovered) else 0.22
-		frame_root.visible = true
+		pad.material_override = _cached_env_mat(
+			Color(0.08, 0.28, 0.26), 0.72, 0.08,
+			Color(0.08, 0.75, 0.56), 0.55 if (is_selected or is_hovered) else 0.22
+		)
+		frame.visible = true
 		var ecol: Color = Color(1.0, 0.92, 0.35) if is_selected else Color(0.15, 0.98, 0.65)
-		fmat.albedo_color = Color(ecol.r, ecol.g, ecol.b, 0.92)
-		fmat.emission = ecol
-		fmat.emission_energy_multiplier = 2.6 if (is_selected or is_hovered) else 1.7
+		frame.material_override = _cached_env_mat(ecol, 0.25, 0.05, ecol, 2.6 if (is_selected or is_hovered) else 1.7)
 		lbl.visible = true
 		lbl.text = "BUILD HERE"
 		lbl.modulate = Color(0.32, 1.0, 0.72)
 	elif is_unlocked:
 		# Available plot to buy in unlocked district
-		pmat.albedo_color = Color(0.13, 0.17, 0.24)
-		pmat.emission_enabled = false
-		frame_root.visible = true
+		pad.material_override = _cached_env_mat(Color(0.13, 0.17, 0.24), 0.72, 0.08)
+		frame.visible = true
 		var bcol: Color = Color(1.0, 0.92, 0.35) if is_selected else dcol
-		fmat.albedo_color = Color(bcol.r, bcol.g, bcol.b, 0.85 if is_hovered or is_selected else 0.38)
-		fmat.emission = bcol
-		fmat.emission_energy_multiplier = 2.0 if (is_hovered or is_selected) else 0.8
+		var active_hl: bool = is_hovered or is_selected
+		var albedo_b: Color = bcol if active_hl else bcol.darkened(0.42)
+		frame.material_override = _cached_env_mat(albedo_b, 0.32, 0.05, bcol, 2.0 if active_hl else 0.72)
 		lbl.visible = true
 		lbl.text = FormatUtils.money(float(p["price"]))
 		lbl.modulate = Color(0.82, 0.90, 1.0, 0.82)
 	else:
 		# Locked district plot
-		pmat.albedo_color = Color(0.08, 0.09, 0.14)
-		pmat.emission_enabled = false
-		frame_root.visible = is_hovered or is_selected
-		fmat.albedo_color = Color(0.45, 0.48, 0.60, 0.5)
-		fmat.emission = Color(0.45, 0.48, 0.60)
-		fmat.emission_energy_multiplier = 0.8
+		pad.material_override = _cached_env_mat(Color(0.08, 0.09, 0.14), 0.72, 0.08)
+		frame.visible = is_hovered or is_selected
+		if frame.visible:
+			frame.material_override = _cached_env_mat(Color(0.45, 0.48, 0.60), 0.40, 0.05, Color(0.45, 0.48, 0.60), 0.8)
 		lbl.visible = is_hovered or is_selected
 		lbl.text = "LOCKED"
 		lbl.modulate = Color(0.65, 0.68, 0.78, 0.75)
