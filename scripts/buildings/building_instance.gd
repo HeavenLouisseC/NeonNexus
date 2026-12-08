@@ -139,7 +139,11 @@ func _spawn_ring_burst(col: Color, celebrate_sparkles: bool) -> void:
 func update_status_indicator(status_text: String) -> void:
 	if _status_label == null:
 		return
-	if status_text.begins_with("Operating at Loss"):
+	if status_text == "Paused":
+		_status_label.text = "PAUSED"
+		_status_label.modulate = Color(0.58, 0.72, 0.88)
+		_status_label.visible = true
+	elif status_text.begins_with("Operating at Loss"):
 		_status_label.text = "! LOSING MONEY"
 		_status_label.modulate = Color(1.0, 0.32, 0.42)
 		_status_label.visible = true

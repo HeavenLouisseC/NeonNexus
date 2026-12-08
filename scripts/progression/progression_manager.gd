@@ -95,7 +95,7 @@ func _init_research_tree() -> void:
 			"id": "lean_ops",
 			"name": "Lean Operations",
 			"category": "Business Efficiency",
-			"cost_cash": 4500.0, "cost_rp": 15.0,
+			"cost_cash": 4500.0, "cost_rp": 15.0, "duration_hours": 12.0,
 			"prereqs": [],
 			"effect_text": "-10% operating maintenance & +8% revenue across all businesses.",
 			"mods": {"revenue_mult": 0.08, "cost_reduction": 0.10},
@@ -104,7 +104,7 @@ func _init_research_tree() -> void:
 			"id": "hr_academy",
 			"name": "Corporate HR Academy",
 			"category": "Business Efficiency",
-			"cost_cash": 18000.0, "cost_rp": 40.0,
+			"cost_cash": 18000.0, "cost_rp": 40.0, "duration_hours": 24.0,
 			"prereqs": ["lean_ops"],
 			"effect_text": "+12 Workforce Capacity & +12% employee productivity.",
 			"mods": {"workforce_cap": 12, "staff_prod": 0.12},
@@ -113,7 +113,7 @@ func _init_research_tree() -> void:
 			"id": "executive_synergy",
 			"name": "Executive Synergy Suite",
 			"category": "Business Efficiency",
-			"cost_cash": 95000.0, "cost_rp": 120.0,
+			"cost_cash": 95000.0, "cost_rp": 120.0, "duration_hours": 36.0,
 			"prereqs": ["hr_academy"],
 			"effect_text": "+18% empire-wide revenue & +20 Workforce Capacity.",
 			"mods": {"revenue_mult": 0.18, "workforce_cap": 20},
@@ -123,7 +123,7 @@ func _init_research_tree() -> void:
 			"id": "smart_fabrication",
 			"name": "Smart Fabrication",
 			"category": "Manufacturing",
-			"cost_cash": 12000.0, "cost_rp": 25.0,
+			"cost_cash": 12000.0, "cost_rp": 25.0, "duration_hours": 16.0,
 			"prereqs": [],
 			"effect_text": "+25% Industrial output & revenue; -10% resource costs.",
 			"mods": {"industrial_mult": 0.25, "resource_discount": 0.10},
@@ -132,7 +132,7 @@ func _init_research_tree() -> void:
 			"id": "nanoscale_assembly",
 			"name": "Nanoscale Assembly",
 			"category": "Manufacturing",
-			"cost_cash": 85000.0, "cost_rp": 110.0,
+			"cost_cash": 85000.0, "cost_rp": 110.0, "duration_hours": 30.0,
 			"prereqs": ["smart_fabrication"],
 			"effect_text": "+35% Industrial revenue & -18% resource costs citywide.",
 			"mods": {"industrial_mult": 0.35, "resource_discount": 0.18},
@@ -142,7 +142,7 @@ func _init_research_tree() -> void:
 			"id": "drone_delivery",
 			"name": "Autonomous Drone Delivery",
 			"category": "Logistics",
-			"cost_cash": 14000.0, "cost_rp": 30.0,
+			"cost_cash": 14000.0, "cost_rp": 30.0, "duration_hours": 16.0,
 			"prereqs": [],
 			"effect_text": "+15% citywide supply chain & distribution efficiency.",
 			"mods": {"logistics_bonus": 0.15},
@@ -151,7 +151,7 @@ func _init_research_tree() -> void:
 			"id": "hyperloop_freight",
 			"name": "Hyperloop Freight Grid",
 			"category": "Logistics",
-			"cost_cash": 120000.0, "cost_rp": 135.0,
+			"cost_cash": 120000.0, "cost_rp": 135.0, "duration_hours": 36.0,
 			"prereqs": ["drone_delivery"],
 			"effect_text": "+25% distribution efficiency & +15% Retail/Food revenue.",
 			"mods": {"logistics_bonus": 0.25, "retail_food_mult": 0.15},
@@ -161,7 +161,7 @@ func _init_research_tree() -> void:
 			"id": "holo_billboards",
 			"name": "Holographic Billboards",
 			"category": "Marketing",
-			"cost_cash": 7500.0, "cost_rp": 20.0,
+			"cost_cash": 7500.0, "cost_rp": 20.0, "duration_hours": 12.0,
 			"prereqs": [],
 			"effect_text": "+15% customer demand & +200 virtual city visitors.",
 			"mods": {"demand_bonus": 0.15, "pop_bonus": 200},
@@ -170,7 +170,7 @@ func _init_research_tree() -> void:
 			"id": "neural_branding",
 			"name": "Global Brand Dominance",
 			"category": "Marketing",
-			"cost_cash": 75000.0, "cost_rp": 95.0,
+			"cost_cash": 75000.0, "cost_rp": 95.0, "duration_hours": 30.0,
 			"prereqs": ["holo_billboards"],
 			"effect_text": "+25% customer demand & +500 city visitors.",
 			"mods": {"demand_bonus": 0.25, "pop_bonus": 500},
@@ -180,7 +180,7 @@ func _init_research_tree() -> void:
 			"id": "pos_automation",
 			"name": "Smart POS & Kiosks",
 			"category": "Automation",
-			"cost_cash": 16000.0, "cost_rp": 35.0,
+			"cost_cash": 16000.0, "cost_rp": 35.0, "duration_hours": 18.0,
 			"prereqs": [],
 			"effect_text": "+20% baseline autonomous efficiency even when understaffed.",
 			"mods": {"automation_floor": 0.20},
@@ -189,7 +189,7 @@ func _init_research_tree() -> void:
 			"id": "ai_workforce",
 			"name": "AI Autonomous Operations",
 			"category": "Automation",
-			"cost_cash": 140000.0, "cost_rp": 150.0,
+			"cost_cash": 140000.0, "cost_rp": 150.0, "duration_hours": 36.0,
 			"prereqs": ["pos_automation"],
 			"effect_text": "+35% autonomous efficiency & -15% salary overhead.",
 			"mods": {"automation_floor": 0.35, "salary_discount": 0.15},
@@ -198,7 +198,7 @@ func _init_research_tree() -> void:
 			"id": "quantum_singularity",
 			"name": "Quantum Empire Core",
 			"category": "Automation",
-			"cost_cash": 650000.0, "cost_rp": 350.0,
+			"cost_cash": 650000.0, "cost_rp": 350.0, "duration_hours": 48.0,
 			"prereqs": ["ai_workforce", "executive_synergy"],
 			"effect_text": "+45% revenue across ALL sectors & +50% Research Point generation!",
 			"mods": {"revenue_mult": 0.45, "rp_mult": 0.50},
@@ -208,7 +208,7 @@ func _init_research_tree() -> void:
 			"id": "modular_prefab",
 			"name": "Modular Prefab Construction",
 			"category": "Advanced Architecture",
-			"cost_cash": 10000.0, "cost_rp": 20.0,
+			"cost_cash": 10000.0, "cost_rp": 20.0, "duration_hours": 12.0,
 			"prereqs": [],
 			"effect_text": "-12% construction & upgrade costs on all buildings.",
 			"mods": {"construction_discount": 0.12},
@@ -217,7 +217,7 @@ func _init_research_tree() -> void:
 			"id": "arcology_engineering",
 			"name": "Neo-Arcology Engineering",
 			"category": "Advanced Architecture",
-			"cost_cash": 110000.0, "cost_rp": 120.0,
+			"cost_cash": 110000.0, "cost_rp": 120.0, "duration_hours": 30.0,
 			"prereqs": ["modular_prefab"],
 			"effect_text": "-15% more build/upgrade cost & +20% revenue for Level 3+ buildings.",
 			"mods": {"construction_discount": 0.15, "high_level_bonus": 0.20},
@@ -227,7 +227,7 @@ func _init_research_tree() -> void:
 			"id": "smart_accounting",
 			"name": "Algorithmic Accounting",
 			"category": "Financial Management",
-			"cost_cash": 9000.0, "cost_rp": 20.0,
+			"cost_cash": 9000.0, "cost_rp": 20.0, "duration_hours": 12.0,
 			"prereqs": [],
 			"effect_text": "-8% operating costs & -0.4% daily loan interest rate.",
 			"mods": {"cost_reduction": 0.08, "loan_rate_reduction": 0.004},
@@ -236,7 +236,7 @@ func _init_research_tree() -> void:
 			"id": "venture_syndicate",
 			"name": "Venture Capital Syndicate",
 			"category": "Financial Management",
-			"cost_cash": 160000.0, "cost_rp": 140.0,
+			"cost_cash": 160000.0, "cost_rp": 140.0, "duration_hours": 36.0,
 			"prereqs": ["smart_accounting"],
 			"effect_text": "+25% Financial sector yield & +12% empire-wide revenue.",
 			"mods": {"financial_mult": 0.25, "revenue_mult": 0.12, "loan_rate_reduction": 0.005},
@@ -340,9 +340,37 @@ func _init_objectives() -> void:
 		{
 			"id": "obj_billionaire",
 			"title": "Neon Nexus Billionaire",
-			"desc": "Reach Stage 5 (Billionaire Tycoon Status) with $6M+ empire valuation!",
+			"desc": "Reach Stage 5 (Business Magnate) with $6M+ empire valuation!",
 			"reward_cash": 1000000.0, "reward_rp": 250.0,
 			"target": 5.0, "type": "stage",
+		},
+		{
+			"id": "obj_diversify_3",
+			"title": "Diversified Portfolio",
+			"desc": "Operate active businesses across at least 3 distinct industry categories.",
+			"reward_cash": 8000.0, "reward_rp": 25.0,
+			"target": 3.0, "type": "categories_count",
+		},
+		{
+			"id": "obj_logistics_chain",
+			"title": "Integrated Supply Chain",
+			"desc": "Operate a Logistics Warehouse supporting at least 2 Retail or Food outlets.",
+			"reward_cash": 14000.0, "reward_rp": 35.0,
+			"target": 1.0, "type": "logistics_chain_ready",
+		},
+		{
+			"id": "obj_role_specialists",
+			"title": "Specialist Placement",
+			"desc": "Assign 3 employees to businesses matching their specialty role.",
+			"reward_cash": 9000.0, "reward_rp": 25.0,
+			"target": 3.0, "type": "role_matched_count",
+		},
+		{
+			"id": "obj_rival_buyout",
+			"title": "Market Consolidation",
+			"desc": "Acquire a Rival Corporation to eliminate competitive pressure.",
+			"reward_cash": 50000.0, "reward_rp": 75.0,
+			"target": 1.0, "type": "rivals_acquired",
 		},
 	]
 
@@ -364,12 +392,26 @@ func _init_achievements() -> void:
 	]
 
 
-# --- Research Unlocking ---
+# --- Research State, Timed Simulation Projects & Instant Unlocking ---
 func get_research_item(research_id: String) -> Dictionary:
 	for item in research_catalog:
 		if str(item["id"]) == research_id:
 			return item
 	return {}
+
+
+func get_research_state(research_id: String) -> String:
+	if GameState.has_research(research_id):
+		return "completed"
+	if not GameState.active_research.is_empty() and str(GameState.active_research.get("id", "")) == research_id:
+		return "in_progress"
+	var item: Dictionary = get_research_item(research_id)
+	if item.is_empty():
+		return "locked"
+	for prereq in item["prereqs"]:
+		if not GameState.has_research(str(prereq)):
+			return "locked"
+	return "available"
 
 
 func can_unlock_research(research_id: String) -> Dictionary:
@@ -391,6 +433,100 @@ func can_unlock_research(research_id: String) -> Dictionary:
 	return {"ok": true, "reason": ""}
 
 
+func can_start_research(research_id: String) -> Dictionary:
+	if not GameState.active_research.is_empty():
+		var cur_id: String = str(GameState.active_research.get("id", ""))
+		if cur_id == research_id:
+			return {"ok": false, "reason": "Research already in progress."}
+		var cur_item: Dictionary = get_research_item(cur_id)
+		return {"ok": false, "reason": "Busy researching %s." % str(cur_item.get("name", cur_id))}
+	return can_unlock_research(research_id)
+
+
+func start_research(research_id: String) -> bool:
+	var check: Dictionary = can_start_research(research_id)
+	if not bool(check["ok"]):
+		GameState.push_notification("Research Unavailable", str(check["reason"]), "warning")
+		AudioManager.play("error")
+		return false
+	var item: Dictionary = get_research_item(research_id)
+	var cost_cash: float = float(item["cost_cash"])
+	var cost_rp: float = float(item["cost_rp"])
+	if not GameState.spend_cash(cost_cash, false):
+		return false
+	GameState.add_research_points(-cost_rp)
+	var dur: float = maxf(1.0, float(item.get("duration_hours", 12.0)))
+	GameState.active_research = {
+		"id": research_id,
+		"hours_required": dur,
+		"hours_done": 0.0,
+		"started_day": GameState.day,
+		"paid_cash": cost_cash,
+		"paid_rp": cost_rp,
+	}
+	AudioManager.play("click")
+	GameState.push_notification("Research Started", "%s in progress (~%dh sim time)." % [str(item["name"]), int(dur)], "info")
+	GameState.research_progress_changed.emit(GameState.active_research)
+	GameState.state_mutated.emit()
+	return true
+
+
+func cancel_active_research() -> bool:
+	if GameState.active_research.is_empty():
+		return false
+	var ar: Dictionary = GameState.active_research
+	var item: Dictionary = get_research_item(str(ar.get("id", "")))
+	var refund_cash: float = round(float(ar.get("paid_cash", 0.0)) * EconomyConfig.RESEARCH_CANCEL_CASH_REFUND)
+	var refund_rp: float = float(ar.get("paid_rp", 0.0))
+	GameState.active_research = {}
+	if refund_cash > 0.0:
+		GameState.add_cash(refund_cash, false)
+	if refund_rp > 0.0:
+		GameState.add_research_points(refund_rp)
+	AudioManager.play("click")
+	GameState.push_notification("Research Cancelled", "Cancelled %s (refunded %s + %d RP)." % [str(item.get("name", "Project")), FormatUtils.money(refund_cash), int(refund_rp)], "info")
+	GameState.research_progress_changed.emit({})
+	GameState.state_mutated.emit()
+	return true
+
+
+func tick_research_hour(rp_per_day: float = 2.5) -> void:
+	if GameState.active_research.is_empty():
+		return
+	var ar: Dictionary = GameState.active_research
+	var rid: String = str(ar.get("id", ""))
+	if rid.is_empty() or GameState.has_research(rid):
+		GameState.active_research = {}
+		GameState.research_progress_changed.emit({})
+		return
+	# Research Lab output deterministically accelerates active projects (1.0x up to 1.75x)
+	var speed_mult: float = clampf(1.0 + maxf(0.0, rp_per_day - 2.5) / 48.0, 1.0, EconomyConfig.RESEARCH_MAX_SPEED_MULT)
+	var done: float = float(ar.get("hours_done", 0.0)) + speed_mult
+	var req: float = maxf(1.0, float(ar.get("hours_required", 12.0)))
+	ar["hours_done"] = minf(req, done)
+	GameState.active_research = ar
+	if done >= req - 0.001:
+		GameState.active_research = {}
+		_complete_research(rid)
+		GameState.research_progress_changed.emit({})
+	else:
+		GameState.research_progress_changed.emit(ar)
+
+
+func _complete_research(research_id: String) -> void:
+	if GameState.has_research(research_id):
+		return
+	var item: Dictionary = get_research_item(research_id)
+	if item.is_empty():
+		return
+	GameState.unlocked_research.append(research_id)
+	AudioManager.play("research")
+	GameState.push_notification("Research Complete!", "%s: %s" % [item["name"], item["effect_text"]], "success")
+	record_progression_event("research", "Researched %s" % str(item["name"]), str(item["effect_text"]))
+	GameState.research_unlocked.emit(research_id)
+	GameState.state_mutated.emit()
+
+
 func unlock_research(research_id: String) -> bool:
 	var check: Dictionary = can_unlock_research(research_id)
 	if not bool(check["ok"]):
@@ -401,11 +537,10 @@ func unlock_research(research_id: String) -> bool:
 	if not GameState.spend_cash(float(item["cost_cash"]), false):
 		return false
 	GameState.add_research_points(-float(item["cost_rp"]))
-	GameState.unlocked_research.append(research_id)
-	AudioManager.play("research")
-	GameState.push_notification("Research Unlocked!", "%s: %s" % [item["name"], item["effect_text"]], "success")
-	GameState.research_unlocked.emit(research_id)
-	GameState.state_mutated.emit()
+	if not GameState.active_research.is_empty() and str(GameState.active_research.get("id", "")) == research_id:
+		GameState.active_research = {}
+		GameState.research_progress_changed.emit({})
+	_complete_research(research_id)
 	return true
 
 
@@ -529,8 +664,111 @@ func get_metric_value(metric_type: String) -> float:
 			return float(GameState.total_employees_trained)
 		"has_corp_hq":
 			return 1.0 if GameState.count_buildings_of_type("corporate_hq") > 0 else 0.0
+		"categories_count":
+			return float(GameState.count_distinct_categories())
+		"profitable_buildings_count":
+			return float(GameState.count_profitable_buildings())
+		"role_matched_count":
+			return float(GameState.count_role_matched_employees())
+		"logistics_chain_ready":
+			var has_wh: bool = GameState.count_buildings_of_type("warehouse") >= 1
+			var rf_cnt: int = GameState.count_buildings_in_category("Retail") + GameState.count_buildings_in_category("Food")
+			return 1.0 if (has_wh and rf_cnt >= 2) else 0.0
 		_:
 			return 0.0
+
+
+func record_progression_event(kind: String, title: String, detail: String) -> void:
+	GameState.progression_history.append({
+		"day": GameState.day,
+		"kind": kind,
+		"title": title,
+		"detail": detail,
+	})
+	if GameState.progression_history.size() > 40:
+		GameState.progression_history.pop_front()
+	GameState.progression_history_changed.emit()
+
+
+func get_stage_requirements_status(stage_num: int) -> Array[Dictionary]:
+	var st: Dictionary = BusinessCatalog.get_stage_info(stage_num)
+	var reqs: Array[Dictionary] = []
+	var val: float = GameState.get_total_valuation()
+	var min_val: float = float(st.get("min_valuation", 0.0))
+	if min_val > 0.0:
+		reqs.append({"label": "Empire Valuation", "current": val, "target": min_val, "met": val >= min_val, "is_currency": true})
+	var min_b: int = int(st.get("min_businesses", 0))
+	if min_b > 0:
+		var cur_b: int = GameState.buildings.size()
+		reqs.append({"label": "Active Businesses", "current": float(cur_b), "target": float(min_b), "met": cur_b >= min_b, "is_currency": false})
+	var min_prof: int = int(st.get("min_profitable", 0))
+	if min_prof > 0:
+		var cur_p: int = GameState.count_profitable_buildings()
+		reqs.append({"label": "Profitable Businesses", "current": float(cur_p), "target": float(min_prof), "met": cur_p >= min_prof, "is_currency": false})
+	var min_cat: int = int(st.get("min_categories", 0))
+	if min_cat > 1:
+		var cur_c: int = GameState.count_distinct_categories()
+		reqs.append({"label": "Distinct Sectors", "current": float(cur_c), "target": float(min_cat), "met": cur_c >= min_cat, "is_currency": false})
+	var min_dist: int = int(st.get("min_districts", 1))
+	if min_dist > 1:
+		var cur_d: int = GameState.unlocked_districts.size()
+		reqs.append({"label": "Unlocked Districts", "current": float(cur_d), "target": float(min_dist), "met": cur_d >= min_dist, "is_currency": false})
+	var min_res: int = int(st.get("min_research", 0))
+	if min_res > 0:
+		var cur_r: int = GameState.unlocked_research.size()
+		reqs.append({"label": "Researched Techs", "current": float(cur_r), "target": float(min_res), "met": cur_r >= min_res, "is_currency": false})
+	var min_riv: int = int(st.get("min_rivals_acquired", 0))
+	if min_riv > 0:
+		var cur_rv: int = int(get_metric_value("rivals_acquired"))
+		reqs.append({"label": "Rivals Acquired", "current": float(cur_rv), "target": float(min_riv), "met": cur_rv >= min_riv, "is_currency": false})
+	return reqs
+
+
+func get_available_unlocks() -> Dictionary:
+	var unlocked_biz: Array[String] = []
+	var next_biz: Array[String] = []
+	for def in BusinessCatalog.get_all_definitions():
+		if def.unlock_stage <= GameState.current_stage:
+			unlocked_biz.append(def.id)
+		elif def.unlock_stage == GameState.current_stage + 1:
+			next_biz.append(def.display_name)
+	var next_districts: Array[String] = []
+	for did in BusinessCatalog.DISTRICTS:
+		var dinfo: Dictionary = BusinessCatalog.DISTRICTS[did]
+		if int(dinfo.get("min_stage", 1)) == GameState.current_stage + 1 and not GameState.is_district_unlocked(did):
+			next_districts.append(str(dinfo["name"]))
+	return {
+		"current_stage": GameState.current_stage,
+		"unlocked_business_count": unlocked_biz.size(),
+		"next_stage_businesses": next_biz,
+		"next_stage_districts": next_districts,
+	}
+
+
+func get_progression_summary() -> Dictionary:
+	var unclaimed: int = 0
+	for oid in GameState.completed_objectives:
+		if not GameState.claimed_objectives.has(oid):
+			unclaimed += 1
+	var next_stage: int = mini(6, GameState.current_stage + 1)
+	var reqs: Array[Dictionary] = get_stage_requirements_status(next_stage) if GameState.current_stage < 6 else []
+	var met_count: int = 0
+	for r in reqs:
+		if bool(r["met"]):
+			met_count += 1
+	return {
+		"stage": GameState.current_stage,
+		"stage_info": BusinessCatalog.get_stage_info(GameState.current_stage),
+		"next_stage_reqs": reqs,
+		"next_stage_met": met_count,
+		"next_stage_total": reqs.size(),
+		"unclaimed_objectives": unclaimed,
+		"completed_objectives": GameState.completed_objectives.size(),
+		"total_objectives": objectives_catalog.size(),
+		"unlocked_achievements": GameState.unlocked_achievements.size(),
+		"total_achievements": achievements_catalog.size(),
+		"history_count": GameState.progression_history.size(),
+	}
 
 
 func evaluate_all() -> void:
@@ -540,12 +778,18 @@ func evaluate_all() -> void:
 
 
 func _evaluate_stage() -> void:
-	var val: float = GameState.get_total_valuation()
-	var bcount: int = GameState.buildings.size()
 	var target_stage: int = GameState.current_stage
 	for st in BusinessCatalog.STAGES:
 		var s_num: int = int(st["stage"])
-		if s_num > target_stage and val >= float(st["min_valuation"]) and bcount >= int(st["min_businesses"]):
+		if s_num <= target_stage:
+			continue
+		var reqs: Array[Dictionary] = get_stage_requirements_status(s_num)
+		var all_met: bool = true
+		for r in reqs:
+			if not bool(r["met"]):
+				all_met = false
+				break
+		if all_met:
 			target_stage = s_num
 	if target_stage > GameState.current_stage:
 		GameState.current_stage = target_stage
@@ -556,6 +800,7 @@ func _evaluate_stage() -> void:
 			"Unlocked: %s" % info["unlock_summary"],
 			"achievement"
 		)
+		record_progression_event("stage", "Stage %d: %s" % [target_stage, str(info["title"])], str(info["unlock_summary"]))
 		GameState.stage_changed.emit(target_stage, info)
 
 
@@ -629,15 +874,25 @@ func on_new_day(day_num: int, daily_summary: Dictionary) -> void:
 		GameState.push_notification("Market Event: %s" % picked["title"], picked["desc"], str(picked.get("kind", "info")))
 		GameState.market_event_changed.emit(GameState.active_event)
 
-	# 2. Grow AI Rival Corporations with smooth logistic tapering (never unreachable)
-	for rv in GameState.rivals:
+	# 2. Grow AI Rival Corporations deterministically with smooth logistic tapering (never unreachable)
+	for i in range(GameState.rivals.size()):
+		var rv: Dictionary = GameState.rivals[i]
 		if not bool(rv.get("acquired", false)):
 			var cur_val: float = float(rv["valuation"])
 			var base_val: float = float(rv.get("base_valuation", cur_val))
 			var cap_val: float = base_val * EconomyConfig.RIVAL_MAX_VALUATION_MULT
 			var headroom: float = clampf(1.0 - (cur_val / maxf(1.0, cap_val)), 0.0, 1.0)
-			var gr: float = float(rv.get("growth_rate", 0.025)) * headroom
-			rv["valuation"] = round(minf(cap_val, cur_val * (1.0 + gr * randf_range(0.7, 1.25))) / 100.0) * 100.0
+			# Deterministic cyclical expansion factor (no unseeded RNG drift!)
+			var cycle_wave: float = 0.96 + 0.14 * sin(float(day_num) * 0.65 + float(i) * 1.7)
+			var gr: float = float(rv.get("growth_rate", 0.025)) * headroom * cycle_wave
+			var new_val: float = round(minf(cap_val, cur_val * (1.0 + gr)) / 100.0) * 100.0
+			rv["valuation"] = new_val
+			# Log deterministic milestone developments every 7 days for active rivals
+			if day_num > 1 and (day_num + i * 2) % 7 == 0 and new_val > cur_val + 100.0:
+				var headline: String = "Day %d: %s (%s) expanded valuation to %s." % [day_num, str(rv["name"]), str(rv.get("strategy", rv["sector"])), FormatUtils.money(new_val)]
+				GameState.rival_feed.append(headline)
+				if GameState.rival_feed.size() > 12:
+					GameState.rival_feed.pop_front()
 	GameState.rivals_updated.emit()
 
 	# 3. Tick & Spawn Special Business Contracts
@@ -713,18 +968,25 @@ func buyout_rival(rival_id: String) -> bool:
 		if str(rv["id"]) == rival_id:
 			if bool(rv.get("acquired", false)):
 				return false
-			var cost: float = float(rv["valuation"]) * 1.15
+			var cost: float = float(rv["valuation"]) * EconomyConfig.RIVAL_BUYOUT_MULT
 			if not GameState.spend_cash(cost, false):
 				GameState.push_notification("Insufficient Funds", "Acquisition requires %s." % FormatUtils.money(cost), "warning")
 				AudioManager.play("error")
 				return false
 			rv["acquired"] = true
+			rv["active_pressure"] = 0.0
+			rv["player_share"] = 1.0
 			AudioManager.play("achievement")
 			GameState.push_notification(
 				"CORPORATE ACQUISITION!",
 				"Acquired %s! Permanent +%d%% %s revenue!" % [rv["name"], int(float(rv["buyout_bonus"]) * 100.0), rv["sector"]],
 				"achievement"
 			)
+			var headline: String = "Day %d: Acquired %s for %s (+%d%% %s yield)." % [GameState.day, str(rv["name"]), FormatUtils.money(cost), int(float(rv["buyout_bonus"]) * 100.0), str(rv["sector"])]
+			GameState.rival_feed.append(headline)
+			if GameState.rival_feed.size() > 12:
+				GameState.rival_feed.pop_front()
+			record_progression_event("acquisition", "Acquired %s" % str(rv["name"]), "+%d%% permanent %s sector revenue" % [int(float(rv["buyout_bonus"]) * 100.0), str(rv["sector"])])
 			GameState.rivals_updated.emit()
 			GameState.state_mutated.emit()
 			return true

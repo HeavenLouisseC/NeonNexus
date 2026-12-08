@@ -34,6 +34,14 @@ static func run_all() -> Dictionary:
 		_test_phase14_merged_building_cache_and_isolation,
 		_test_phase14_batched_world_and_quality_presets,
 		_test_phase14_economy_determinism_and_settings_roundtrip,
+		_test_phase15_business_ops_pricing_and_health,
+		_test_phase15_employee_roles_and_assignment_guards,
+		_test_phase15_demand_saturation_and_district_gates,
+		_test_phase15_timed_research_lifecycle_and_cancel,
+		_test_phase15_rivals_determinism_pressure_and_buyout,
+		_test_phase15_multicriteria_stage_and_objectives,
+		_test_phase15_save_v2_and_v1_migration_integrity,
+		_test_phase15_long_run_economy_bounds_30_days,
 	]
 
 	for fn in tests:
@@ -965,4 +973,415 @@ static func _test_phase14_economy_determinism_and_settings_roundtrip() -> Dictio
 		"detail": "det_match=%s cash=%.0f rev=%.0f days=%d settings_rt=%s" % [
 			str(det_ok), float(r0["cash"]), float(r0["rev"]), int(r0["days"]), str(settings_ok)
 		],
+	}
+
+
+static func _test_phase15_business_ops_pricing_and_health() -> Dictionary:
+	GameState.new_game(true)
+	GameState.current_stage = 4
+	GameState.add_cash(150_000.0, false)
+	GameState.unlock_district("harbor_industrial")
+	GameState.purchase_plot("harbor_industrial_0_0")
+	GameState.construct_building("neon_quarter_0_0", "convenience_store")
+	GameState.construct_building("harbor_industrial_0_0", "warehouse")
+	GameState.quick_hire_for_plot("neon_quarter_0_0")
+	GameState.quick_hire_for_plot("neon_quarter_0_0")
+
+	var fin_open: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+	var open_rev: float = float(fin_open["daily_revenue"])
+	var open_maint: float = float(fin_open["maintenance"])
+	var cf_open: Dictionary = EconomyManager.compute_city_factors()
+	var log_open: float = float(cf_open["logistics_bonus"])
+
+	# Pause both shop and warehouse: shop revenue=0, stock=0, maint=35%; paused warehouse gives 0 logistics!
+	var p1: bool = GameState.set_building_open("neon_quarter_0_0", false)
+	var p2: bool = GameState.set_building_open("harbor_industrial_0_0", false)
+	var fin_paused: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+	var cf_paused: Dictionary = EconomyManager.compute_city_factors()
+	var paused_ok: bool = (
+		p1 and p2
+		and is_equal_approx(float(fin_paused["daily_revenue"]), 0.0)
+		and is_equal_approx(float(fin_paused["resource_cost"]), 0.0)
+		and absf(float(fin_paused["maintenance"]) - open_maint * EconomyConfig.PAUSED_MAINTENANCE_MULT) < 1.0
+		and str(fin_paused["status"]) == "Paused"
+		and is_equal_approx(float(cf_paused["logistics_bonus"]), 0.0)
+	)
+
+	# Resume & verify Budget vs Standard vs Premium pricing demand/margin behavior + health diagnostics
+	GameState.set_building_open("neon_quarter_0_0", true)
+	GameState.set_building_open("harbor_industrial_0_0", true)
+	GameState.set_building_pricing("neon_quarter_0_0", 0)
+	var fin_budget: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+	GameState.set_building_pricing("neon_quarter_0_0", 1)
+	var fin_std: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+	GameState.set_building_pricing("neon_quarter_0_0", 2)
+	var fin_prem: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+
+	var pricing_ok: bool = (
+		float(fin_budget["demand_factor"]) > float(fin_std["demand_factor"]) * 1.12
+		and float(fin_prem["demand_factor"]) < float(fin_std["demand_factor"]) * 0.90
+		and int(fin_std["health_score"]) >= 50
+		and not str(fin_std["diagnosis"]).is_empty()
+		and log_open > 0.05
+		and open_rev > 500.0
+	)
+	return {
+		"name": "Phase 15 Business Open/Pause, Pricing Strategy & Health Diagnostics",
+		"ok": paused_ok and pricing_ok,
+		"detail": "paused=%s log=%.2f->%.2f dem=%.2f/%.2f/%.2f health=%d" % [
+			str(paused_ok), log_open, float(cf_paused["logistics_bonus"]),
+			float(fin_budget["demand_factor"]), float(fin_std["demand_factor"]), float(fin_prem["demand_factor"]),
+			int(fin_std["health_score"])
+		],
+	}
+
+
+static func _test_phase15_employee_roles_and_assignment_guards() -> Dictionary:
+	GameState.new_game(true)
+	GameState.add_cash(30_000.0, false)
+	GameState.purchase_plot("neon_quarter_1_0")
+	GameState.construct_building("neon_quarter_0_0", "convenience_store")
+	GameState.construct_building("neon_quarter_1_0", "coffee_shop")
+
+	# Inject two deterministic skill-1 employees: one Retail specialist, one Tech off-role
+	GameState.employees = [
+		{"id": "emp_t1", "name": "Spec Retail", "role": "Retail Associate", "skill": 1, "salary": 100.0, "productivity": 1.0, "assigned_plot_id": "neon_quarter_0_0"},
+		{"id": "emp_t2", "name": "Off Tech", "role": "Systems Engineer", "skill": 1, "salary": 100.0, "productivity": 1.0, "assigned_plot_id": ""},
+		{"id": "emp_t3", "name": "Shift Lead", "role": "Shift Manager", "skill": 1, "salary": 100.0, "productivity": 1.0, "assigned_plot_id": ""},
+	]
+
+	var fin_matched: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+	var eff_matched: float = float(fin_matched["staff_efficiency"])
+	var rmatch_cnt: int = int(fin_matched["role_match_count"])
+
+	# Invalid plot assignment & duplicate self-assignment must fail safely
+	var bad_plot: bool = GameState.assign_employee("emp_t2", "nonexistent_plot_9_9")
+	var dup_assign: bool = GameState.assign_employee("emp_t1", "neon_quarter_0_0")
+	# Swap Retail Associate out and Systems Engineer in -> lower efficiency on Retail shop
+	var un_ok: bool = GameState.assign_employee("emp_t1", "")
+	var sw_ok: bool = GameState.assign_employee("emp_t2", "neon_quarter_0_0")
+	var fin_off: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+	var eff_off: float = float(fin_off["staff_efficiency"])
+	# Shift Manager grants +8% universal bonus on Food shop
+	var mgr_ok: bool = GameState.assign_employee("emp_t3", "neon_quarter_1_0")
+	var mgr_bonus: float = GameState.get_role_match_bonus(GameState.employees[2], "Food")
+
+	var ok: bool = (
+		not bad_plot and not dup_assign and un_ok and sw_ok and mgr_ok
+		and rmatch_cnt == 1
+		and eff_matched > eff_off + 0.04
+		and is_equal_approx(mgr_bonus, EconomyConfig.SHIFT_MANAGER_BONUS)
+		and GameState.get_employees_for_plot("neon_quarter_0_0").size() == 1
+		and GameState.get_unassigned_employees().size() == 1
+	)
+	return {
+		"name": "Phase 15 Employee Role Specialization & Assignment Guards",
+		"ok": ok,
+		"detail": "eff_match=%.2f eff_off=%.2f mgr_bonus=%.2f bad_plot=%s dup=%s" % [
+			eff_matched, eff_off, mgr_bonus, str(bad_plot), str(dup_assign)
+		],
+	}
+
+
+static func _test_phase15_demand_saturation_and_district_gates() -> Dictionary:
+	GameState.new_game(true)
+	GameState.add_cash(120_000.0, false)
+	# Stage 1 must block Harbor Industrial even with plenty of cash!
+	var stage1_gate: bool = GameState.unlock_district("harbor_industrial")
+	GameState.current_stage = 2
+	var stage2_unlock: bool = GameState.unlock_district("harbor_industrial")
+
+	# Place 4 identical convenience_stores in Neon Quarter -> saturation penalty must ramp (0% -> -12%)
+	var nq_plots: Array[String] = ["neon_quarter_0_0", "neon_quarter_1_0", "neon_quarter_2_0", "neon_quarter_3_0"]
+	for i in range(nq_plots.size()):
+		if i > 0:
+			GameState.purchase_plot(nq_plots[i])
+		GameState.construct_building(nq_plots[i], "convenience_store")
+	var fin_sat: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+	var sat_pen_nq: float = float(fin_sat["saturation_penalty"])
+
+	# Same business type in Harbor Industrial has 0% local saturation!
+	GameState.purchase_plot("harbor_industrial_0_0")
+	GameState.construct_building("harbor_industrial_0_0", "convenience_store")
+	var fin_harbor: Dictionary = EconomyManager.calculate_building_financials("harbor_industrial_0_0")
+	var sat_pen_harbor: float = float(fin_harbor["saturation_penalty"])
+	var dsum: Dictionary = GameState.get_district_summary("neon_quarter")
+
+	var ok: bool = (
+		not stage1_gate
+		and stage2_unlock
+		and is_equal_approx(sat_pen_nq, 0.12)
+		and is_equal_approx(sat_pen_harbor, 0.0)
+		and int(dsum["occupied_plots"]) == 4
+		and int(dsum["total_plots"]) == 12
+	)
+	return {
+		"name": "Phase 15 District Stage Gates & Local Market Saturation",
+		"ok": ok,
+		"detail": "stg1_blocked=%s stg2_ok=%s sat_nq=%.2f sat_harbor=%.2f nq_occ=%d/12" % [
+			str(not stage1_gate), str(stage2_unlock), sat_pen_nq, sat_pen_harbor, int(dsum["occupied_plots"])
+		],
+	}
+
+
+static func _test_phase15_timed_research_lifecycle_and_cancel() -> Dictionary:
+	GameState.new_game(true)
+	GameState.add_cash(20_000.0, false)
+	var st_locked: String = ProgressionManager.get_research_state("hr_academy")
+	var st_avail: String = ProgressionManager.get_research_state("lean_ops")
+	var cash_before: float = GameState.cash
+	var rp_before: float = GameState.research_points
+
+	# Start -> verify in_progress -> reject concurrent 2nd start -> cancel with 75% cash / 100% RP refund
+	var started1: bool = ProgressionManager.start_research("lean_ops")
+	var st_prog: String = ProgressionManager.get_research_state("lean_ops")
+	var concurrent_ok: bool = ProgressionManager.start_research("holo_billboards")
+	var cancelled: bool = ProgressionManager.cancel_active_research()
+	var cash_after_cancel: float = GameState.cash
+	var rp_after_cancel: float = GameState.research_points
+	var expected_cash_cancel: float = cash_before - 4500.0 + round(4500.0 * EconomyConfig.RESEARCH_CANCEL_CASH_REFUND)
+
+	# Restart & complete strictly via simulation clock (12 simulated hours)
+	var started2: bool = ProgressionManager.start_research("lean_ops")
+	EconomyManager.debug_simulate_hours(12)
+	var st_done: String = ProgressionManager.get_research_state("lean_ops")
+	var st_child_avail: String = ProgressionManager.get_research_state("hr_academy")
+	var dup_unlock: bool = ProgressionManager.unlock_research("lean_ops")
+
+	var ok: bool = (
+		st_locked == "locked" and st_avail == "available"
+		and started1 and st_prog == "in_progress" and not concurrent_ok
+		and cancelled and is_equal_approx(cash_after_cancel, expected_cash_cancel) and is_equal_approx(rp_after_cancel, rp_before)
+		and started2 and st_done == "completed" and st_child_avail == "available"
+		and GameState.active_research.is_empty()
+		and not dup_unlock
+		and GameState.unlocked_research.count("lean_ops") == 1
+	)
+	return {
+		"name": "Phase 15 Simulation-Clock Research Lifecycle & Cancellation",
+		"ok": ok,
+		"detail": "states=%s/%s/%s/%s cancel_refund=%s dup=%s" % [
+			st_locked, st_avail, st_prog, st_done, str(is_equal_approx(cash_after_cancel, expected_cash_cancel)), str(dup_unlock)
+		],
+	}
+
+
+static func _test_phase15_rivals_determinism_pressure_and_buyout() -> Dictionary:
+	# Verify 100% deterministic rival valuation growth across two fresh 30-day runs
+	var vals_run1: Array[float] = []
+	var vals_run2: Array[float] = []
+	for run_idx in range(2):
+		GameState.new_game(true)
+		for d in range(30):
+			ProgressionManager.on_new_day(d + 2, {"revenue": 4000.0})
+		for rv in GameState.rivals:
+			if run_idx == 0:
+				vals_run1.append(float(rv["valuation"]))
+			else:
+				vals_run2.append(float(rv["valuation"]))
+
+	var det_match: bool = (vals_run1.size() == 4 and vals_run1 == vals_run2)
+
+	# Verify active Retail rival exerts bounded pressure & buyout eliminates pressure + boosts revenue
+	GameState.new_game(true)
+	GameState.add_cash(200_000.0, false)
+	GameState.construct_building("neon_quarter_0_0", "convenience_store")
+	GameState.quick_hire_for_plot("neon_quarter_0_0")
+	GameState.quick_hire_for_plot("neon_quarter_0_0")
+	var fin_pre: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+	var pre_press: float = float(fin_pre["rival_pressure"])
+	var pre_rev: float = float(fin_pre["daily_revenue"])
+
+	var bought: bool = ProgressionManager.buyout_rival("apex_retail")
+	var dup_buy: bool = ProgressionManager.buyout_rival("apex_retail")
+	var fin_post: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+	var post_press: float = float(fin_post["rival_pressure"])
+	var post_rev: float = float(fin_post["daily_revenue"])
+
+	var ok: bool = (
+		det_match
+		and pre_press >= EconomyConfig.RIVAL_MIN_PRESSURE and pre_press <= 0.10
+		and bought and not dup_buy
+		and is_equal_approx(post_press, 0.0)
+		and post_rev > pre_rev * 1.15
+	)
+	return {
+		"name": "Phase 15 Deterministic Rivals, Competitive Pressure & Buyout",
+		"ok": ok,
+		"detail": "det=%s rivals=%d press=%.3f->%.3f rev=%.0f->%.0f" % [
+			str(det_match), vals_run1.size(), pre_press, post_press, pre_rev, post_rev
+		],
+	}
+
+
+static func _test_phase15_multicriteria_stage_and_objectives() -> Dictionary:
+	GameState.new_game(true)
+	GameState.add_cash(80_000.0, false)
+	GameState.purchase_plot("neon_quarter_1_0")
+	# 2 unstaffed losing shops + $80k cash must NOT promote to Stage 2 (requires >=1 profitable business!)
+	GameState.construct_building("neon_quarter_0_0", "convenience_store")
+	GameState.construct_building("neon_quarter_1_0", "coffee_shop")
+	EconomyManager.recalculate_snapshot()
+	ProgressionManager.evaluate_all()
+	var st_before_profit: int = GameState.current_stage
+
+	# Staff convenience store -> becomes profitable -> promotes to Stage 2!
+	GameState.quick_hire_for_plot("neon_quarter_0_0")
+	GameState.quick_hire_for_plot("neon_quarter_0_0")
+	EconomyManager.recalculate_snapshot()
+	ProgressionManager.evaluate_all()
+	var st_after_profit: int = GameState.current_stage
+
+	# Verify new diversity & logistics objectives + duplicate claim guard
+	GameState.current_stage = 3
+	GameState.add_cash(200_000.0, false)
+	GameState.unlock_district("harbor_industrial")
+	GameState.purchase_plot("harbor_industrial_0_0")
+	GameState.construct_building("harbor_industrial_0_0", "warehouse")
+	ProgressionManager.evaluate_all()
+	var div_done: bool = GameState.completed_objectives.has("obj_diversify_3")
+	var log_done: bool = GameState.completed_objectives.has("obj_logistics_chain")
+	var claim1: bool = ProgressionManager.claim_objective("obj_diversify_3")
+	var claim2: bool = ProgressionManager.claim_objective("obj_diversify_3")
+
+	var ok: bool = (
+		st_before_profit == 1 and st_after_profit == 2
+		and div_done and log_done
+		and claim1 and not claim2
+		and not GameState.progression_history.is_empty()
+	)
+	return {
+		"name": "Phase 15 Multi-Criteria Stage Progression & Strategic Objectives",
+		"ok": ok,
+		"detail": "stage=%d->%d div=%s log=%s claim=%s/%s history=%d" % [
+			st_before_profit, st_after_profit, str(div_done), str(log_done), str(claim1), str(claim2), GameState.progression_history.size()
+		],
+	}
+
+
+static func _test_phase15_save_v2_and_v1_migration_integrity() -> Dictionary:
+	# 1. Full Phase 15 v2 Save & Reload round-trip (paused shop, Premium pricing, active research, rival buyout, history)
+	GameState.new_game(true)
+	GameState.add_cash(250_000.0, false)
+	GameState.purchase_plot("neon_quarter_1_0")
+	GameState.construct_building("neon_quarter_0_0", "convenience_store")
+	GameState.construct_building("neon_quarter_1_0", "coffee_shop")
+	GameState.set_building_open("neon_quarter_0_0", false)
+	GameState.set_building_pricing("neon_quarter_1_0", 2)
+	ProgressionManager.start_research("lean_ops")
+	EconomyManager.debug_simulate_hours(5)
+	ProgressionManager.buyout_rival("apex_retail")
+
+	var p_v2: String = "user://saves/qa_p15_v2.json"
+	var saved_v2: bool = SaveManager.save_game(p_v2, true)
+	var exp_ar_hours: float = float(GameState.active_research.get("hours_done", -1.0))
+	var exp_hist: int = GameState.progression_history.size()
+
+	GameState.new_game(true)
+	var loaded_v2: bool = SaveManager.load_game(p_v2)
+	var v2_ok: bool = (
+		saved_v2 and loaded_v2
+		and not bool(GameState.buildings["neon_quarter_0_0"]["is_open"])
+		and int(GameState.buildings["neon_quarter_1_0"]["pricing_tier"]) == 2
+		and str(GameState.active_research.get("id", "")) == "lean_ops"
+		and is_equal_approx(float(GameState.active_research.get("hours_done", -1.0)), exp_ar_hours)
+		and GameState.progression_history.size() == exp_hist
+		and bool(GameState.rivals[0]["acquired"])
+	)
+
+	# 2. Legacy Phase 14 v1 save compatibility (non-destructive migration)
+	var p_v1: String = "user://saves/qa_p15_v1_legacy.json"
+	var v1_payload: Dictionary = {
+		"version": 1,
+		"game": "NEON NEXUS: BILLIONAIRE CITY",
+		"saved_at": "2026-12-08T10:00:00",
+		"state": {
+			"cash": 42500.0,
+			"day": 7,
+			"hour": 14.0,
+			"current_stage": 2,
+			"research_points": 35.0,
+			"unlocked_districts": ["neon_quarter"],
+			"owned_plot_ids": ["neon_quarter_0_0"],
+			"buildings": [{"plot_id": "neon_quarter_0_0", "business_id": "convenience_store", "level": 2}],
+			"employees": [{"id": "emp_1", "name": "Maya Chen", "role": "Retail Associate", "skill": 2, "salary": 120.0, "productivity": 1.16, "assigned_plot_id": "neon_quarter_0_0"}],
+			"unlocked_research": ["lean_ops", "lean_ops", "invalid_tech_id"],
+			"rivals": [{"id": "apex_retail", "name": "Apex Retail Group", "sector": "Retail", "valuation": 98000.0, "acquired": false}],
+		},
+	}
+	var f1 := FileAccess.open(p_v1, FileAccess.WRITE)
+	f1.store_string(JSON.stringify(v1_payload))
+	f1.close()
+	var loaded_v1: bool = SaveManager.load_game(p_v1)
+	var v1_raw_after: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(p_v1))
+	var v1_ok: bool = (
+		loaded_v1
+		and int(v1_raw_after.get("version", 0)) == 1 # Disk file untouched!
+		and GameState.day == 7
+		and is_equal_approx(GameState.cash, 42500.0)
+		and bool(GameState.buildings["neon_quarter_0_0"]["is_open"])
+		and int(GameState.buildings["neon_quarter_0_0"]["pricing_tier"]) == 1
+		and GameState.unlocked_research == ["lean_ops"] # Deduplicated & invalid ID dropped!
+		and GameState.rivals.size() == 4
+		and is_equal_approx(float(GameState.rivals[0]["valuation"]), 98000.0)
+	)
+
+	# 3. Corrupted save must fail safely WITHOUT wiping live GameState (day=7, cash=42500)!
+	var p_bad: String = "user://saves/qa_p15_corrupt.json"
+	var fb := FileAccess.open(p_bad, FileAccess.WRITE)
+	fb.store_string('{"version": 2, "state": {"cash": "NOT_A_NUMBER", "day": 1}}')
+	fb.close()
+	var bad_loaded: bool = SaveManager.load_game(p_bad)
+	var preserved_live: bool = (not bad_loaded and GameState.day == 7 and is_equal_approx(GameState.cash, 42500.0))
+
+	DirAccess.remove_absolute(p_v2)
+	DirAccess.remove_absolute(p_v1)
+	DirAccess.remove_absolute(p_bad)
+
+	return {
+		"name": "Phase 15 Save v2 Persistence, v1 Migration & Corruption Guard",
+		"ok": v2_ok and v1_ok and preserved_live,
+		"detail": "v2=%s v1_mig=%s corrupt_preserved=%s" % [str(v2_ok), str(v1_ok), str(preserved_live)],
+	}
+
+
+static func _test_phase15_long_run_economy_bounds_30_days() -> Dictionary:
+	var orig_autosave: bool = AudioManager.autosave_enabled
+	AudioManager.autosave_enabled = false
+	var results_cash: Array[float] = []
+	var all_finite: bool = true
+	var bounds_ok: bool = true
+	for _run in range(2):
+		seed(202615)
+		GameState.new_game(true)
+		GameState.current_stage = 3
+		GameState.add_cash(120_000.0, false)
+		GameState.unlock_district("harbor_industrial")
+		GameState.purchase_plot("harbor_industrial_0_0")
+		GameState.purchase_plot("neon_quarter_1_0")
+		GameState.construct_building("neon_quarter_0_0", "convenience_store")
+		GameState.construct_building("neon_quarter_1_0", "coffee_shop")
+		GameState.construct_building("harbor_industrial_0_0", "warehouse")
+		for pid in ["neon_quarter_0_0", "neon_quarter_1_0", "harbor_industrial_0_0"]:
+			GameState.quick_hire_for_plot(pid)
+			GameState.quick_hire_for_plot(pid)
+		ProgressionManager.start_research("lean_ops")
+		# Run 30 full simulated days (720 hours!)
+		EconomyManager.debug_simulate_hours(720)
+		var snap: Dictionary = EconomyManager.recalculate_snapshot()
+		if is_nan(GameState.cash) or is_inf(GameState.cash) or is_nan(float(snap["revenue"])) or is_nan(float(snap["net_profit"])):
+			all_finite = false
+		var cf: Dictionary = snap["city_factors"]
+		if float(cf["demand_mult"]) > EconomyConfig.DEMAND_MAX + 0.001 or float(cf["demand_mult"]) < EconomyConfig.DEMAND_MIN - 0.001:
+			bounds_ok = false
+		if not GameState.has_research("lean_ops") or GameState.day != 31:
+			bounds_ok = false
+		results_cash.append(GameState.cash)
+	AudioManager.autosave_enabled = orig_autosave
+
+	var det_ok: bool = (results_cash.size() == 2 and is_equal_approx(results_cash[0], results_cash[1]) and results_cash[0] > 0.0)
+	return {
+		"name": "Phase 15 30-Day (720h) Long-Run Economy Determinism & Bounds",
+		"ok": all_finite and bounds_ok and det_ok,
+		"detail": "day31_cash=%.0f det=%s finite=%s bounds=%s" % [results_cash[0], str(det_ok), str(all_finite), str(bounds_ok)],
 	}

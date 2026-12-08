@@ -15,7 +15,11 @@ var _subtitle_lbl: Label
 var _scroll: ScrollContainer
 var _body: VBoxContainer
 var _build_category: String = "All"
+var _biz_filter_category: String = "All"
+var _biz_sort_mode: String = "profit" # "profit", "health", "level"
 var _research_category: String = "All"
+var _confirm_research_id: String = ""
+var _confirm_rival_id: String = ""
 var _dirty_timer: float = 0.0
 var _needs_refresh: bool = false
 
@@ -63,10 +67,13 @@ func _ready() -> void:
 	GameState.building_constructed.connect(func(_p: String, _b: Dictionary): _refresh_now())
 	GameState.building_upgraded.connect(func(_p: String, _l: int): _refresh_now())
 	GameState.building_demolished.connect(func(_p: String): _refresh_now())
+	GameState.building_operations_changed.connect(func(_p: String): _refresh_now())
 	GameState.district_unlocked.connect(func(_d: String): _refresh_now())
 	GameState.employees_changed.connect(_refresh_now)
 	GameState.candidates_changed.connect(_refresh_now)
 	GameState.research_unlocked.connect(func(_r: String): _refresh_now())
+	GameState.research_progress_changed.connect(func(_ar: Dictionary): _needs_refresh = true)
+	GameState.progression_history_changed.connect(func(): _needs_refresh = true)
 	GameState.objective_updated.connect(_refresh_now)
 	GameState.achievement_unlocked.connect(func(_a: Dictionary): _refresh_now())
 	GameState.stage_changed.connect(func(_s: int, _i: Dictionary): _refresh_now())
@@ -100,6 +107,8 @@ func open_tab(tab_name: String) -> void:
 		close_panel()
 		return
 	active_tab = tab_name
+	_confirm_research_id = ""
+	_confirm_rival_id = ""
 	visible = true
 	_dirty_timer = 0.0
 	_needs_refresh = false
@@ -199,25 +208,28 @@ func _build_overview_tab() -> void:
 	var st_info: Dictionary = BusinessCatalog.get_stage_info(GameState.current_stage)
 	var next_st: Dictionary = BusinessCatalog.get_stage_info(mini(6, GameState.current_stage + 1))
 
-	# Empire Stage & Valuation Card
+	# Empire Stage & Multi-Criteria Progression Checklist Card
 	var stage_card := _make_card(st_info["color"])
 	var svb := VBoxContainer.new()
 	svb.add_theme_constant_override("separation", 5)
 	stage_card.add_child(svb)
 	svb.add_child(UITheme.make_label("Stage %d — %s" % [GameState.current_stage, st_info["title"]], 15, st_info["color"]))
 	_add_kv(svb, "Empire Valuation", FormatUtils.money(GameState.get_total_valuation()), UITheme.GOLD)
-	_add_kv(svb, "Active Businesses", "%d / 48 City Plots" % GameState.buildings.size(), UITheme.CYAN)
+	_add_kv(svb, "Active Businesses / Sectors", "%d / 48 Plots  •  %d / %d Categories" % [GameState.buildings.size(), GameState.count_distinct_categories(), BusinessCatalog.CATEGORIES.size()], UITheme.CYAN)
 	if GameState.current_stage < 6:
-		var target_v: float = float(next_st["min_valuation"])
-		var target_b: int = int(next_st["min_businesses"])
-		var prog := ProgressBar.new()
-		prog.max_value = maxf(1.0, target_v)
-		prog.value = clampf(GameState.get_total_valuation(), 0.0, target_v)
-		UITheme.style_progress(prog, st_info["color"])
-		svb.add_child(prog)
-		svb.add_child(UITheme.make_label("Next Stage (%s): %s valuation & %d businesses" % [
-			next_st["title"], FormatUtils.money(target_v), target_b
-		], 11, UITheme.TEXT_DIM))
+		var reqs: Array[Dictionary] = ProgressionManager.get_stage_requirements_status(GameState.current_stage + 1)
+		svb.add_child(UITheme.make_divider())
+		var ns_lbl := UITheme.make_label("Next Stage: %s — Unlocks %s" % [str(next_st["title"]), str(next_st["unlock_summary"])], 11, UITheme.TEXT_MAIN)
+		ns_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ns_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		svb.add_child(ns_lbl)
+		for r in reqs:
+			var met: bool = bool(r["met"])
+			var cur_s: String = FormatUtils.money(float(r["current"])) if bool(r["is_currency"]) else "%.0f" % float(r["current"])
+			var tgt_s: String = FormatUtils.money(float(r["target"])) if bool(r["is_currency"]) else "%.0f" % float(r["target"])
+			_add_kv(svb, ("  [OK] " if met else "  [  ] ") + str(r["label"]), "%s / %s" % [cur_s, tgt_s], UITheme.EMERALD if met else UITheme.TEXT_DIM)
+	else:
+		svb.add_child(UITheme.make_badge("MAXIMUM EMPIRE PRESTIGE ACHIEVED", UITheme.GOLD))
 	_body.add_child(stage_card)
 
 	# Active Market Event Banner
@@ -235,8 +247,8 @@ func _build_overview_tab() -> void:
 		evb.add_child(ed)
 	_body.add_child(ev_card)
 
-	# City Districts
-	_body.add_child(UITheme.make_label("CITY DISTRICTS", 13, UITheme.CYAN))
+	# City Districts & Strategic Expansion Telemetry
+	_body.add_child(UITheme.make_label("CITY DISTRICTS & LAND EXPANSION", 13, UITheme.CYAN))
 	var dist_centers: Dictionary = {
 		"neon_quarter": Vector3(-18.0, 0.0, 16.0),
 		"harbor_industrial": Vector3(-18.0, 0.0, -16.0),
@@ -245,7 +257,8 @@ func _build_overview_tab() -> void:
 	}
 	for did in ["neon_quarter", "harbor_industrial", "midtown_commerce", "apex_spire"]:
 		var dinfo: Dictionary = BusinessCatalog.get_district(did)
-		var unlocked: bool = GameState.is_district_unlocked(did)
+		var dsum: Dictionary = GameState.get_district_summary(did)
+		var unlocked: bool = bool(dsum["unlocked"])
 		var dcol: Color = dinfo["color"]
 		var card := _make_card(dcol if unlocked else UITheme.BORDER_SUBTLE)
 		var hb := HBoxContainer.new()
@@ -254,10 +267,27 @@ func _build_overview_tab() -> void:
 
 		var lvb := VBoxContainer.new()
 		lvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		lvb.add_child(UITheme.make_label("%s — %s" % [dinfo["name"], dinfo["subtitle"]], 13, dcol))
+		lvb.add_theme_constant_override("separation", 2)
+		var min_st: int = int(dinfo.get("min_stage", 1))
+		lvb.add_child(UITheme.make_label("%s — %s (Stage %d+)" % [dinfo["name"], dinfo["subtitle"], min_st], 13, dcol))
 		var dd := UITheme.make_label(str(dinfo["description"]), 11, UITheme.TEXT_DIM)
 		dd.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		lvb.add_child(dd)
+		if unlocked:
+			var pl := UITheme.make_label("Plots: %d Owned (%d Built, %d Open) • %d For Sale • Rev: %s/d" % [
+				int(dsum["owned_plots"]), int(dsum["occupied_plots"]), int(dsum["empty_owned_plots"]),
+				int(dsum["available_plots"]), FormatUtils.money(float(dsum["daily_revenue"]))
+			], 11, UITheme.TEXT_MAIN)
+			pl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			pl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			lvb.add_child(pl)
+		else:
+			var ll := UITheme.make_label("12 Commercial Plots • License: %s • Requires Stage %d" % [
+				FormatUtils.money(float(dinfo["unlock_cost"])), min_st
+			], 11, UITheme.AMBER if GameState.current_stage < min_st else UITheme.TEXT_DIM)
+			ll.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			ll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			lvb.add_child(ll)
 		hb.add_child(lvb)
 
 		var btn := Button.new()
@@ -270,9 +300,12 @@ func _build_overview_tab() -> void:
 				focus_world_requested.emit(target_pos)
 			)
 		else:
+			var dcheck: Dictionary = GameState.can_unlock_district(did)
 			var cost: float = float(dinfo["unlock_cost"])
 			btn.text = "Unlock %s" % FormatUtils.money(cost)
-			btn.disabled = not GameState.can_afford(cost)
+			btn.disabled = not bool(dcheck["ok"])
+			if not bool(dcheck["ok"]):
+				btn.tooltip_text = str(dcheck["reason"])
 			UITheme.style_button(btn, dcol, true, 12)
 			var cap_did: String = did
 			btn.pressed.connect(func(): GameState.unlock_district(cap_did))
@@ -314,32 +347,79 @@ func _build_overview_tab() -> void:
 				cvb.add_child(acc)
 			_body.add_child(c_card)
 
-	# Rival Corporations Leaderboard & Hostile Takeovers
-	_body.add_child(UITheme.make_label("CORPORATE RIVALS & ACQUISITIONS", 13, UITheme.CYAN))
+	# Rival Corporations Leaderboard, Strategy Profiles, Market Share & Hostile Takeovers
+	_body.add_child(UITheme.make_label("CORPORATE RIVALS & MARKET COMPETITION", 13, UITheme.CYAN))
 	for rv in GameState.rivals:
 		var acq: bool = bool(rv.get("acquired", false))
+		var rid: String = str(rv["id"])
 		var r_card := _make_card(UITheme.EMERALD if acq else UITheme.BORDER_SUBTLE)
-		var rhb := HBoxContainer.new()
-		r_card.add_child(rhb)
 		var rvb := VBoxContainer.new()
-		rvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		rvb.add_child(UITheme.make_label("%s (%s Sector)" % [rv["name"], rv["sector"]], 13, UITheme.EMERALD if acq else UITheme.TEXT_MAIN))
-		var buyout_cost: float = float(rv["valuation"]) * 1.15
-		rvb.add_child(UITheme.make_label("Valuation: %s  •  Bonus: +%d%% %s revenue" % [
-			FormatUtils.money(float(rv["valuation"])), int(float(rv["buyout_bonus"]) * 100.0), rv["sector"]
-		], 11, UITheme.TEXT_DIM))
-		rhb.add_child(rvb)
-		if acq:
-			rhb.add_child(UITheme.make_badge("ACQUIRED", UITheme.EMERALD))
-		else:
+		rvb.add_theme_constant_override("separation", 4)
+		r_card.add_child(rvb)
+
+		var top_hb := HBoxContainer.new()
+		var r_title := UITheme.make_label("%s  (%s)" % [rv["name"], rv["sector"]], 13, UITheme.EMERALD if acq else UITheme.TEXT_MAIN)
+		r_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top_hb.add_child(r_title)
+		var tier_lbl: String = "ACQUIRED" if acq else "%s • %s" % [str(rv.get("strategy", "Competitor")), str(rv.get("presence_tier", "Steady"))]
+		top_hb.add_child(UITheme.make_badge(tier_lbl, UITheme.EMERALD if acq else UITheme.AMBER))
+		rvb.add_child(top_hb)
+
+		var sdesc := UITheme.make_label(str(rv.get("strategy_desc", "")), 11, UITheme.TEXT_DIM)
+		sdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rvb.add_child(sdesc)
+
+		var p_share: float = float(rv.get("player_share", 0.0))
+		var press: float = float(rv.get("active_pressure", 0.0))
+		var buyout_cost: float = float(rv["valuation"]) * EconomyConfig.RIVAL_BUYOUT_MULT
+		_add_kv(rvb, "Valuation / Sector Pressure", "%s  •  %s" % [
+			FormatUtils.money(float(rv["valuation"])),
+			"Eliminated (+%d%% Bonus Active)" % int(float(rv["buyout_bonus"]) * 100.0) if acq else "-%d%% %s Demand" % [int(round(press * 100.0)), str(rv["sector"])]
+		], UITheme.EMERALD if acq else UITheme.ROSE)
+		if not acq:
+			_add_kv(rvb, "Your %s Market Share" % str(rv["sector"]), "%d%%" % int(round(p_share * 100.0)), UITheme.CYAN)
+			var spb := ProgressBar.new()
+			spb.max_value = 100.0
+			spb.value = clampf(p_share * 100.0, 0.0, 100.0)
+			UITheme.style_progress(spb, UITheme.CYAN)
+			rvb.add_child(spb)
+
 			var bbtn := Button.new()
-			bbtn.text = "Acquire (%s)" % FormatUtils.money(buyout_cost)
-			bbtn.disabled = not GameState.can_afford(buyout_cost)
-			UITheme.style_button(bbtn, UITheme.GOLD, true, 11)
-			var rid: String = str(rv["id"])
-			bbtn.pressed.connect(func(): ProgressionManager.buyout_rival(rid))
-			rhb.add_child(bbtn)
+			var needs_confirm: bool = (buyout_cost >= 100000.0)
+			if needs_confirm and _confirm_rival_id == rid:
+				bbtn.text = "CONFIRM ACQUISITION (%s) -> +%d%% %s" % [FormatUtils.money(buyout_cost), int(float(rv["buyout_bonus"]) * 100.0), str(rv["sector"])]
+				UITheme.style_button(bbtn, UITheme.EMERALD, true, 11)
+				bbtn.pressed.connect(func():
+					_confirm_rival_id = ""
+					ProgressionManager.buyout_rival(rid)
+				)
+			else:
+				bbtn.text = "Acquire %s (%s) • +%d%% %s" % [str(rv["name"]), FormatUtils.money(buyout_cost), int(float(rv["buyout_bonus"]) * 100.0), str(rv["sector"])]
+				bbtn.disabled = not GameState.can_afford(buyout_cost)
+				UITheme.style_button(bbtn, UITheme.GOLD, true, 11)
+				bbtn.pressed.connect(func():
+					if needs_confirm:
+						_confirm_rival_id = rid
+						AudioManager.play("click")
+						_rebuild(true)
+					else:
+						ProgressionManager.buyout_rival(rid)
+				)
+			rvb.add_child(bbtn)
 		_body.add_child(r_card)
+
+	if not GameState.rival_feed.is_empty():
+		var rf_card := _make_card()
+		var rfvb := VBoxContainer.new()
+		rfvb.add_theme_constant_override("separation", 3)
+		rf_card.add_child(rfvb)
+		rfvb.add_child(UITheme.make_label("RECENT COMPETITIVE DEVELOPMENTS", 11, UITheme.AMBER))
+		var start_i: int = maxi(0, GameState.rival_feed.size() - 4)
+		for fi in range(GameState.rival_feed.size() - 1, start_i - 1, -1):
+			var fl := UITheme.make_label("• " + str(GameState.rival_feed[fi]), 11, UITheme.TEXT_DIM)
+			fl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			rfvb.add_child(fl)
+		_body.add_child(rf_card)
 
 
 # ==============================================================================
@@ -464,25 +544,109 @@ func _build_businesses_tab() -> void:
 
 	var snap: Dictionary = GameState.last_economy_snapshot
 	var per_b: Dictionary = snap.get("per_building", {})
+
+	# Portfolio Health Summary Card
+	var open_cnt: int = 0
+	var paused_cnt: int = 0
+	var losing_cnt: int = 0
+	var health_sum: int = 0
+	var rows: Array[Dictionary] = []
 	for pid in GameState.buildings:
 		var b: Dictionary = GameState.buildings[pid]
 		var def: BusinessDefinition = BusinessCatalog.get_definition(str(b["business_id"]))
 		if def == null:
 			continue
 		var fin: Dictionary = per_b.get(pid, EconomyManager.calculate_building_financials(pid))
+		if bool(fin.get("is_open", true)):
+			open_cnt += 1
+		else:
+			paused_cnt += 1
+		if float(fin.get("daily_profit", 0.0)) < 0.0:
+			losing_cnt += 1
+		health_sum += int(fin.get("health_score", 70))
+		if _biz_filter_category == "All" or def.category == _biz_filter_category:
+			rows.append({"pid": pid, "b": b, "def": def, "fin": fin})
+
+	var sum_card := _make_card(UITheme.CYAN)
+	var svb := VBoxContainer.new()
+	svb.add_theme_constant_override("separation", 3)
+	sum_card.add_child(svb)
+	var avg_h: int = int(round(float(health_sum) / float(maxi(1, GameState.buildings.size()))))
+	_add_kv(svb, "Portfolio Operations", "%d Open  •  %d Paused  •  %d Losing" % [open_cnt, paused_cnt, losing_cnt], UITheme.AMBER if losing_cnt > 0 else UITheme.EMERALD)
+	_add_kv(svb, "Average Business Health", "%d / 100" % avg_h, UITheme.EMERALD if avg_h >= 70 else UITheme.AMBER)
+	_body.add_child(sum_card)
+
+	# Category Filter + Sort Controls
+	var filter_row := HFlowContainer.new()
+	filter_row.add_theme_constant_override("h_separation", 5)
+	filter_row.add_theme_constant_override("v_separation", 5)
+	var all_cats: Array[String] = ["All"]
+	all_cats.append_array(BusinessCatalog.CATEGORIES)
+	for c in all_cats:
+		var fbtn := Button.new()
+		fbtn.text = c
+		UITheme.style_button(fbtn, BusinessCatalog.CATEGORY_COLORS.get(c, UITheme.CYAN), _biz_filter_category == c, 10)
+		var cap_c: String = c
+		fbtn.pressed.connect(func():
+			AudioManager.play("click")
+			_biz_filter_category = cap_c
+			_rebuild(false)
+		)
+		filter_row.add_child(fbtn)
+	_body.add_child(filter_row)
+
+	var sort_hb := HBoxContainer.new()
+	sort_hb.add_theme_constant_override("separation", 6)
+	sort_hb.add_child(UITheme.make_label("Sort by:", 11, UITheme.TEXT_DIM))
+	for sm in [{"id": "profit", "lbl": "Profit"}, {"id": "health", "lbl": "Health (Low First)"}, {"id": "level", "lbl": "Level"}]:
+		var sbtn := Button.new()
+		sbtn.text = str(sm["lbl"])
+		UITheme.style_button(sbtn, UITheme.GOLD, _biz_sort_mode == str(sm["id"]), 10)
+		var cap_sm: String = str(sm["id"])
+		sbtn.pressed.connect(func():
+			AudioManager.play("click")
+			_biz_sort_mode = cap_sm
+			_rebuild(false)
+		)
+		sort_hb.add_child(sbtn)
+	_body.add_child(sort_hb)
+
+	rows.sort_custom(func(a: Dictionary, b_item: Dictionary) -> bool:
+		var fa: Dictionary = a["fin"]
+		var fb: Dictionary = b_item["fin"]
+		if _biz_sort_mode == "health":
+			return int(fa.get("health_score", 100)) < int(fb.get("health_score", 100))
+		elif _biz_sort_mode == "level":
+			return int(a["b"]["level"]) > int(b_item["b"]["level"])
+		return float(fa.get("daily_profit", 0.0)) > float(fb.get("daily_profit", 0.0))
+	)
+
+	if rows.is_empty():
+		_body.add_child(UITheme.make_label("No businesses in category '%s'." % _biz_filter_category, 12, UITheme.TEXT_DIM))
+		return
+
+	for row in rows:
+		var pid: String = str(row["pid"])
+		var b: Dictionary = row["b"]
+		var def: BusinessDefinition = row["def"]
+		var fin: Dictionary = row["fin"]
 		var prof: float = float(fin.get("daily_profit", 0.0))
 		var lv: int = int(b["level"])
+		var is_open: bool = bool(fin.get("is_open", true))
+		var h_score: int = int(fin.get("health_score", 100))
+		var h_col: Color = UITheme.TEXT_DIM if not is_open else (UITheme.EMERALD if h_score >= 70 else (UITheme.AMBER if h_score >= 45 else UITheme.ROSE))
 
-		var card := _make_card(def.neon_color)
+		var card := _make_card(def.neon_color if is_open else UITheme.BORDER_SUBTLE)
 		var vb := VBoxContainer.new()
 		vb.add_theme_constant_override("separation", 4)
 		card.add_child(vb)
 
 		var top := HBoxContainer.new()
-		var title := UITheme.make_label("%s  (Lv.%d)" % [def.display_name, lv], 14, def.neon_color)
+		var title := UITheme.make_label("%s  (Lv.%d • %s)" % [def.display_name, lv, str(fin.get("pricing_name", "Standard"))], 13, def.neon_color if is_open else UITheme.TEXT_DIM)
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(title)
-		top.add_child(UITheme.make_badge(str(fin.get("status", "Active")), UITheme.EMERALD if prof >= 0.0 else UITheme.ROSE))
+		top.add_child(UITheme.make_badge("H:%d" % h_score, h_col))
+		top.add_child(UITheme.make_badge(str(fin.get("status", "Active")), UITheme.TEXT_DIM if not is_open else (UITheme.EMERALD if prof >= 0.0 else UITheme.ROSE)))
 		vb.add_child(top)
 
 		_add_kv(vb, "Rev / Exp / Net Profit", "%s  /  -%s  /  %s" % [
@@ -490,14 +654,19 @@ func _build_businesses_tab() -> void:
 			FormatUtils.money(float(fin.get("daily_expenses", 0.0))),
 			FormatUtils.money_signed(prof),
 		], UITheme.EMERALD if prof >= 0.0 else UITheme.ROSE)
-		_add_kv(vb, "Staff / Efficiency", "%d/%d Workers  •  %s Eff." % [
-			int(fin.get("staff_assigned", 0)), int(fin.get("staff_required", 0)), FormatUtils.percent(float(fin.get("overall_efficiency", 0.0)))
+		_add_kv(vb, "Staff / Demand / Cap. Used", "%d/%d Staff  •  %s Dem.  •  %d%% Cap." % [
+			int(fin.get("staff_assigned", 0)), int(fin.get("staff_required", 0)),
+			FormatUtils.percent(float(fin.get("demand_factor", 1.0))),
+			int(round(float(fin.get("capacity_utilization", 0.0)) * 100.0))
 		], UITheme.CYAN)
+		var diag_l := UITheme.make_label(str(fin.get("diagnosis", "")), 11, h_col)
+		diag_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		vb.add_child(diag_l)
 
 		var btn_row := HBoxContainer.new()
 		btn_row.add_theme_constant_override("separation", 6)
 		var focus_btn := Button.new()
-		focus_btn.text = "Inspect & Focus"
+		focus_btn.text = "Inspect"
 		UITheme.style_button(focus_btn, UITheme.CYAN, false, 11)
 		var cap_pid: String = pid
 		focus_btn.pressed.connect(func():
@@ -508,6 +677,13 @@ func _build_businesses_tab() -> void:
 			close_panel()
 		)
 		btn_row.add_child(focus_btn)
+
+		var open_btn := Button.new()
+		open_btn.text = "Pause" if is_open else "Resume"
+		UITheme.style_button(open_btn, UITheme.AMBER if is_open else UITheme.EMERALD, not is_open, 11)
+		var cap_open: bool = is_open
+		open_btn.pressed.connect(func(): GameState.set_building_open(cap_pid, not cap_open))
+		btn_row.add_child(open_btn)
 
 		var staff_btn := Button.new()
 		staff_btn.text = "+ Staff"
@@ -535,17 +711,27 @@ func _build_employees_tab() -> void:
 	var total_emp: int = GameState.employees.size()
 	var idle_emp: int = GameState.get_unassigned_employees().size()
 
-	# Workforce Summary
+	# Workforce & Payroll Impact Summary
+	var snap: Dictionary = GameState.last_economy_snapshot
+	var total_payroll: float = float(snap.get("salaries", 0.0))
+	var idle_payroll: float = float(snap.get("idle_salaries", 0.0))
+	var role_matches: int = GameState.count_role_matched_employees()
 	var sum_card := _make_card(UITheme.CYAN)
 	var svb := VBoxContainer.new()
+	svb.add_theme_constant_override("separation", 3)
 	sum_card.add_child(svb)
 	_add_kv(svb, "Workforce Capacity", "%d / %d Employed (%d Idle)" % [total_emp, cap, idle_emp], UITheme.CYAN)
+	_add_kv(svb, "Daily Payroll / Idle Wages", "-%s/d  (%s/d Idle)" % [FormatUtils.money(total_payroll), FormatUtils.money(idle_payroll)], UITheme.AMBER if idle_payroll > 0.0 else UITheme.TEXT_MAIN)
+	_add_kv(svb, "Role-Matched Specialists", "%d / %d (+12%% Sector / +8%% Mgr Bonus)" % [role_matches, total_emp], UITheme.EMERALD if role_matches > 0 else UITheme.TEXT_DIM)
 	var pb := ProgressBar.new()
 	pb.max_value = maxf(1.0, float(cap))
 	pb.value = float(total_emp)
 	UITheme.style_progress(pb, UITheme.EMERALD if total_emp < cap else UITheme.AMBER)
 	svb.add_child(pb)
-	svb.add_child(UITheme.make_label("Tip: Construct Neon Residences or research Corporate HR Academy to expand capacity.", 11, UITheme.TEXT_DIM))
+	var tip_l := UITheme.make_label("Tip: Match employee roles to business sectors for +12% productivity; build Neon Residences for capacity.", 11, UITheme.TEXT_DIM)
+	tip_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tip_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	svb.add_child(tip_l)
 	_body.add_child(sum_card)
 
 	# Recruitment Pool Header
@@ -573,9 +759,11 @@ func _build_employees_tab() -> void:
 		card.add_child(hb)
 		var lvb := VBoxContainer.new()
 		lvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var c_sectors: Array = EconomyConfig.ROLE_SECTOR_MATCH.get(str(c["role"]), [])
+		var spec_txt: String = "Universal +8%" if c_sectors.has("ALL") else ("Best in: " + "/".join(PackedStringArray(c_sectors)) + " (+12%)")
 		lvb.add_child(UITheme.make_label("%s  •  %s" % [c["name"], c["role"]], 13, UITheme.TEXT_MAIN))
-		lvb.add_child(UITheme.make_label("Skill Lv.%d (%d%% Prod.)  •  Salary: %s/day" % [
-			int(c["skill"]), int(round(float(c["productivity"]) * 100.0)), FormatUtils.money(float(c["salary"]))
+		lvb.add_child(UITheme.make_label("Skill Lv.%d (%d%% Prod.)  •  %s  •  %s/day" % [
+			int(c["skill"]), int(round(float(c["productivity"]) * 100.0)), spec_txt, FormatUtils.money(float(c["salary"]))
 		], 11, UITheme.TEXT_DIM))
 		hb.add_child(lvb)
 
@@ -622,9 +810,21 @@ func _build_employees_tab() -> void:
 			card.add_child(vb)
 
 			var top := HBoxContainer.new()
-			var el := UITheme.make_label("%s  •  Skill Lv.%d (%d%%)" % [emp["name"], int(emp["skill"]), int(round(float(emp["productivity"]) * 100.0))], 13, UITheme.TEXT_MAIN)
+			var assigned_pid: String = str(emp["assigned_plot_id"])
+			var match_badge_txt: String = ""
+			var match_col: Color = UITheme.TEXT_DIM
+			if not assigned_pid.is_empty() and GameState.buildings.has(assigned_pid):
+				var bdef: BusinessDefinition = BusinessCatalog.get_definition(str(GameState.buildings[assigned_pid]["business_id"]))
+				if bdef != null:
+					var rbonus: float = GameState.get_role_match_bonus(emp, bdef.category)
+					if rbonus > 0.001:
+						match_badge_txt = "+%d%% MATCH" % int(round(rbonus * 100.0))
+						match_col = UITheme.EMERALD
+			var el := UITheme.make_label("%s • %s (Lv.%d)" % [emp["name"], str(emp.get("role", "")), int(emp["skill"])], 12, UITheme.TEXT_MAIN)
 			el.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			top.add_child(el)
+			if not match_badge_txt.is_empty():
+				top.add_child(UITheme.make_badge(match_badge_txt, match_col))
 			top.add_child(UITheme.make_label("%s/day" % FormatUtils.money(float(emp["salary"])), 12, UITheme.ROSE))
 			vb.add_child(top)
 
@@ -768,12 +968,43 @@ func _build_economy_tab() -> void:
 # ==============================================================================
 func _build_research_tab() -> void:
 	var rp_day: float = float(GameState.last_economy_snapshot.get("rp_per_day", 2.5))
+	var lab_speed: float = clampf(1.0 + maxf(0.0, rp_day - 2.5) / 48.0, 1.0, EconomyConfig.RESEARCH_MAX_SPEED_MULT)
 	var hdr_card := _make_card(UITheme.PURPLE)
 	var hvb := VBoxContainer.new()
+	hvb.add_theme_constant_override("separation", 3)
 	hdr_card.add_child(hvb)
 	_add_kv(hvb, "Available Research Points", "%.0f RP  (+%.1f RP/day)" % [GameState.research_points, rp_day], UITheme.PURPLE)
-	_add_kv(hvb, "Technologies Unlocked", "%d / %d" % [GameState.unlocked_research.size(), ProgressionManager.research_catalog.size()], UITheme.CYAN)
+	_add_kv(hvb, "Technologies Completed / Lab Speed", "%d / %d  •  %.2fx Speed" % [GameState.unlocked_research.size(), ProgressionManager.research_catalog.size(), lab_speed], UITheme.CYAN)
 	_body.add_child(hdr_card)
+
+	# Active In-Progress Simulation-Clock Project Banner
+	if not GameState.active_research.is_empty():
+		var ar: Dictionary = GameState.active_research
+		var ar_item: Dictionary = ProgressionManager.get_research_item(str(ar.get("id", "")))
+		var h_done: float = float(ar.get("hours_done", 0.0))
+		var h_req: float = maxf(1.0, float(ar.get("hours_required", 12.0)))
+		var pct: int = clampi(int(round((h_done / h_req) * 100.0)), 0, 100)
+		var ar_card := _make_card(UITheme.GOLD)
+		var avb := VBoxContainer.new()
+		avb.add_theme_constant_override("separation", 5)
+		ar_card.add_child(avb)
+		var ahb := HBoxContainer.new()
+		var al := UITheme.make_label("IN PROGRESS: %s (%d%%)" % [str(ar_item.get("name", ar["id"])), pct], 13, UITheme.GOLD)
+		al.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ahb.add_child(al)
+		ahb.add_child(UITheme.make_badge("%.1f / %.0fh" % [h_done, h_req], UITheme.CYAN))
+		avb.add_child(ahb)
+		var apb := ProgressBar.new()
+		apb.max_value = h_req
+		apb.value = clampf(h_done, 0.0, h_req)
+		UITheme.style_progress(apb, UITheme.GOLD)
+		avb.add_child(apb)
+		var cbtn := Button.new()
+		cbtn.text = "Cancel Project (Refund 75% Cash + 100% RP)"
+		UITheme.style_button(cbtn, UITheme.ROSE, false, 11)
+		cbtn.pressed.connect(func(): ProgressionManager.cancel_active_research())
+		avb.add_child(cbtn)
+		_body.add_child(ar_card)
 
 	var cats := HFlowContainer.new()
 	cats.add_theme_constant_override("h_separation", 5)
@@ -797,21 +1028,23 @@ func _build_research_tab() -> void:
 		if _research_category != "All" and str(item["category"]) != _research_category:
 			continue
 		var rid: String = str(item["id"])
-		var unlocked: bool = GameState.has_research(rid)
-		var check: Dictionary = ProgressionManager.can_unlock_research(rid)
-		var card := _make_card(UITheme.EMERALD if unlocked else (UITheme.PURPLE if bool(check["ok"]) else UITheme.BORDER_SUBTLE))
+		var rstate: String = ProgressionManager.get_research_state(rid)
+		var check: Dictionary = ProgressionManager.can_start_research(rid)
+		var border_col: Color = UITheme.EMERALD if rstate == "completed" else (UITheme.GOLD if rstate == "in_progress" else (UITheme.PURPLE if bool(check["ok"]) else UITheme.BORDER_SUBTLE))
+		var card := _make_card(border_col)
 		var vb := VBoxContainer.new()
 		vb.add_theme_constant_override("separation", 4)
 		card.add_child(vb)
 
 		var top := HBoxContainer.new()
-		var nl := UITheme.make_label(str(item["name"]), 14, UITheme.EMERALD if unlocked else UITheme.TEXT_MAIN)
+		var nl := UITheme.make_label(str(item["name"]), 14, UITheme.EMERALD if rstate == "completed" else (UITheme.GOLD if rstate == "in_progress" else UITheme.TEXT_MAIN))
 		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(nl)
 		top.add_child(UITheme.make_badge(str(item["category"]), UITheme.PURPLE))
+		top.add_child(UITheme.make_badge("%dh" % int(item.get("duration_hours", 12)), UITheme.TEXT_DIM))
 		vb.add_child(top)
 
-		var el := UITheme.make_label(str(item["effect_text"]), 12, UITheme.CYAN if unlocked else UITheme.TEXT_MAIN)
+		var el := UITheme.make_label(str(item["effect_text"]), 12, UITheme.CYAN if rstate == "completed" else UITheme.TEXT_MAIN)
 		el.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		vb.add_child(el)
 
@@ -819,20 +1052,41 @@ func _build_research_tab() -> void:
 		if not prereqs.is_empty():
 			var pnames: PackedStringArray = []
 			for pr in prereqs:
-				pnames.append(str(ProgressionManager.get_research_item(str(pr)).get("name", pr)))
+				var p_ok: bool = GameState.has_research(str(pr))
+				pnames.append(("[OK] " if p_ok else "[Locked] ") + str(ProgressionManager.get_research_item(str(pr)).get("name", pr)))
 			vb.add_child(UITheme.make_label("Prerequisites: " + ", ".join(pnames), 11, UITheme.TEXT_DIM))
 
-		if unlocked:
-			vb.add_child(UITheme.make_badge("RESEARCHED & ACTIVE", UITheme.EMERALD))
+		if rstate == "completed":
+			vb.add_child(UITheme.make_badge("COMPLETED & ACTIVE", UITheme.EMERALD))
+		elif rstate == "in_progress":
+			vb.add_child(UITheme.make_badge("RESEARCH IN PROGRESS...", UITheme.GOLD))
 		else:
+			var cost_cash: float = float(item["cost_cash"])
+			var needs_confirm: bool = (cost_cash >= EconomyConfig.RESEARCH_CONFIRM_CASH_THRESHOLD)
 			var btn := Button.new()
-			btn.text = "Research (%s + %d RP)" % [FormatUtils.money(float(item["cost_cash"])), int(item["cost_rp"])]
-			btn.disabled = not bool(check["ok"])
-			if not bool(check["ok"]):
-				btn.tooltip_text = str(check["reason"])
-			UITheme.style_button(btn, UITheme.PURPLE, true, 12)
-			var cap_rid: String = rid
-			btn.pressed.connect(func(): ProgressionManager.unlock_research(cap_rid))
+			if needs_confirm and _confirm_research_id == rid and bool(check["ok"]):
+				btn.text = "CONFIRM START: %s + %d RP (%dh)" % [FormatUtils.money(cost_cash), int(item["cost_rp"]), int(item.get("duration_hours", 12))]
+				UITheme.style_button(btn, UITheme.EMERALD, true, 12)
+				var cap_rid_c: String = rid
+				btn.pressed.connect(func():
+					_confirm_research_id = ""
+					ProgressionManager.start_research(cap_rid_c)
+				)
+			else:
+				btn.text = "Start Research (%s + %d RP • %dh)" % [FormatUtils.money(cost_cash), int(item["cost_rp"]), int(item.get("duration_hours", 12))]
+				btn.disabled = not bool(check["ok"])
+				if not bool(check["ok"]):
+					btn.tooltip_text = str(check["reason"])
+				UITheme.style_button(btn, UITheme.PURPLE, true, 12)
+				var cap_rid: String = rid
+				btn.pressed.connect(func():
+					if needs_confirm:
+						_confirm_research_id = cap_rid
+						AudioManager.play("click")
+						_rebuild(true)
+					else:
+						ProgressionManager.start_research(cap_rid)
+				)
 			vb.add_child(btn)
 		_body.add_child(card)
 
@@ -965,6 +1219,23 @@ func _build_statistics_tab() -> void:
 		UITheme.style_progress(pb, BusinessCatalog.CATEGORY_COLORS.get(cat, UITheme.CYAN))
 		svb.add_child(pb)
 	_body.add_child(sec_card)
+
+	# Progression Milestone History Log
+	var hist_card := _make_card()
+	var hvb := VBoxContainer.new()
+	hvb.add_theme_constant_override("separation", 3)
+	hist_card.add_child(hvb)
+	hvb.add_child(UITheme.make_label("EMPIRE MILESTONE HISTORY", 13, UITheme.GOLD))
+	if GameState.progression_history.is_empty():
+		hvb.add_child(UITheme.make_label("Unlock districts, research technologies, acquire rivals, and reach stages to build your corporate legacy.", 11, UITheme.TEXT_DIM))
+	else:
+		var start_h: int = maxi(0, GameState.progression_history.size() - 8)
+		for hi in range(GameState.progression_history.size() - 1, start_h - 1, -1):
+			var ph: Dictionary = GameState.progression_history[hi]
+			var hl := UITheme.make_label("Day %d • %s — %s" % [int(ph.get("day", 1)), str(ph.get("title", "")), str(ph.get("detail", ""))], 11, UITheme.TEXT_MAIN)
+			hl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			hvb.add_child(hl)
+	_body.add_child(hist_card)
 
 
 # ==============================================================================

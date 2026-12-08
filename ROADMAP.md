@@ -4,7 +4,7 @@
 - **Engine**: Godot 4.7.2-stable (`gl_compatibility`, Jolt Physics) + Blender 5.2.3 LTS (`.glb` pipeline)
 - **MCP Integration**: Blender MCP (`127.0.0.1:9876`, native addon v2.3) + Godot MCP Toolkit (`godot_mcp_toolkit` + `@npgamedev/godot-mcp-server`)
 - **Viewport**: 1600x900 (`canvas_items`, `expand`)
-- **Current Branch**: `feat/phase-14-performance-optimization`
+- **Current Branch**: `feat/phase-15-gameplay-progression`
 
 ---
 
@@ -47,3 +47,9 @@
   - **Frame Pacing & Quality Preset Scaling**: Throttled `ProceduralSkyMaterial` day/night mutations (`0.16 h` threshold), disabled idle `BuildingInstance._process()`, added distance culling on floating badges/rotors/detail props, and implemented authentic Low / Medium / High scaling (shadow distance, bloom glow, skyline visible instances, LOD distances, and Low-mode 30 Hz pedestrian stride).
   - **Measured Benchmarks (Intel Iris Xe, GL Compatibility, 1600×900)**: Cut draw calls by **`-46.3%` to `-50.2%`** (`757 -> 377–403` Default, `913–937 -> 471–488` Wide, `1,042 -> 546` 24-building Wide stress), boosted 24-building Wide stress `53.6 -> 58.4 FPS` (`-1.40 ms`), raised Default Med/High 1% Low FPS by `+51.6% / +45.1%`, cut active scene nodes `-32%`, and verified `0` orphans across 3 consecutive scene reload cycles.
   - **QA, MCP Audit & Windows Release Build**: Expanded `QAVerifier` to **22 / 22 PASS** (`0` failures), inspected **12 / 12** rendered Visual QA screenshots, diagnosed & documented the Godot MCP `6550` vs `6551` registry desync ([docs/PHASE_14_MCP_STATUS.md](docs/PHASE_14_MCP_STATUS.md)), installed CRC32-verified Godot `4.7.2-stable` Windows export templates, exported and live-tested `builds/windows/NeonNexus.exe` (`EXIT=0`, `0` startup errors), and authored full Phase 14 reports in `docs/PHASE_14_*.md`.
+- [x] **Phase 15 — Gameplay Depth, Business Management & Progression Systems**:
+  - **Business Operations & Diagnostics**: Added per-business Open/Pause toggle (`35%` standby upkeep, zero revenue/stock/synergy while paused, 3D `PAUSED` badge), `Budget / Standard / Premium` pricing strategy, capacity utilization & demand satisfaction, `0–100` Health Score, plain-language operational diagnostics, and Business Portfolio filtering/sorting.
+  - **Workforce Specialization & Validation**: Added bounded sector role-match bonuses (`+12%` specialty match, `+8%` universal `Shift Manager`, capped at `2.00`), strict `assign_employee() -> bool` validation, and payroll/idle-wage/specialist summaries.
+  - **Demand, Saturation, District Gates & Simulation-Clock R&D**: Added district same-type saturation (`-6%` beyond 2, capped `-18%`), Stage 1/2/3/4 district unlock gates with plot & revenue telemetry, and simulation-clock timed research projects (`12h–48h`, Lab speed boost `1.0x–1.75x`, cancel/refund `75%` Cash / `100%` RP, 2-click confirmations).
+  - **Active 4-Rival Competition, Multi-Criteria Progression & Save `v2`**: Added `Nova Horizon Tech` alongside the 3 existing rivals with distinct strategy profiles, discrete presence tiers, deterministic logistic growth, live Player Market Share bars, bounded sector demand pressure, and rival developments feed; upgraded Stages 2–6 to multi-criteria progression with 18 total objectives, persistent `progression_history`, and non-destructive `Save v1 -> v2` migration + pre-mutation corruption protection.
+  - **Verification**: Expanded `QAVerifier` to **`30 / 30` PASS** (`0` failures, `EXIT=0`), verified zero rendering draw-call regression vs. Phase 14 (`344–488` draw calls, `59.2 FPS` Default, `0` reload orphans), inspected **7 / 7** UI & gameplay Visual QA screenshots (catching & fixing an unwrapped Overview header), and authored all 6 Phase 15 docs (`docs/PHASE_15_*.md`).

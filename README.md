@@ -40,14 +40,15 @@ Start as a small entrepreneur with `$18,000` and a single downtown parcel in **N
 - **Live 2D Financial Chart**: Custom-drawn daily Revenue, Expenses, and Net Profit history graph plus full P&L statement and **Nexus Credit Bank** loans.
 
 ### Workforce, Progression, Events & Rivals
-- **Employee Management**: Recruitment marketplace, skill levels 1–5, building assignment, employee training, peak staffing safeguards, and workforce capacity expansion.
-- **16-Technology Research Tree** spanning Business Efficiency, Manufacturing, Logistics, Marketing, Automation, Advanced Architecture, and Financial Management.
-- **6 Progression Stages** (Startup Entrepreneur -> Economic Legend), **14 Claimable Objectives**, and **12 Achievements**.
-- **Dynamic Market Events**, **Special Business Contracts**, and **3 AI Rival Corporations** you can acquire via hostile buyouts for permanent sector revenue boosts.
+- **Employee Management & Role Specialization**: Recruitment marketplace, skill levels 1–5, sector-matched specialty bonuses (`+12%` sector match, `+8%` universal `Shift Manager`), strict assignment validation, employee training, peak staffing safeguards, daily payroll/idle-wage tracking, and workforce capacity expansion.
+- **Business Operations & Diagnostics**: Per-business **Open / Pause Operations** toggle (`35%` standby maintenance), **Budget / Standard / Premium** pricing strategy, real service capacity utilization vs. local customer demand, district saturation tracking, `0–100` Business Health Score, and plain-language root-cause diagnostics.
+- **16-Technology Simulation-Clock Research Tree**: 7 branches (`Business Efficiency`, `Manufacturing`, `Logistics`, `Marketing`, `Automation`, `Advanced Architecture`, `Financial Management`) with simulation-time duration accelerated by Research Labs, active progress tracking, cancellation refunds, and high-cost confirmations.
+- **Multi-Criteria 6-Stage Progression & 18 Objectives**: Stages require valuation, business count, profitability, sector diversity, district expansion, research, and acquisitions, paired with **18 Claimable Objectives**, **12 Achievements**, and a persistent **Empire Milestone History**.
+- **Active 4-Rival Market Competition**: Dynamic Market Events, Special Business Contracts, and **4 Profiled AI Rival Corporations** (`Apex Retail Group`, `Vanguard Logistics`, `Nova Horizon Tech`, `Helios Capital Corp`) exerting bounded sector demand pressure, displaying live Player Market Share bars, and offering hostile buyouts for permanent sector boosts.
 
 ### Persistence & Settings
-- **Versioned JSON Save/Load** (`user://saves/empire_save.json` + automatic backup every 5 game days to `user://saves/autosave.json`) with schema validation and full state reset preventing entity duplication.
-- Persistent user settings (`user://settings.cfg`) for audio volume, day/night cycle, autosave, and camera sensitivity.
+- **Versioned JSON Save/Load (`v2` with non-destructive `v1` Migration)** (`user://saves/empire_save.json` + automatic backup every 5 game days to `user://saves/autosave.json`) with pre-mutation schema validation and corruption protection.
+- Persistent user settings (`user://settings.cfg`) for audio volume, day/night cycle, autosave, density preset, and camera sensitivity.
 
 ---
 
@@ -91,9 +92,11 @@ res://
     ui/               # UITheme, GameHUD, InspectorPanel, ManagementPanels, FinanceChart, ToastManager, MainMenu
   docs/
     PHASE_14_*.md     # Phase 14 baseline audit, bottleneck findings, MCP status, Windows build & final performance reports
+    PHASE_15_*.md     # Phase 15 architecture audit, gameplay design, economy model, save compatibility, QA & final reports
   tests/
-    qa_verifier.gd    # Deterministic 22-test QA verification suite (economy, assets, fallbacks, batching & presets)
-    phase14_benchmark_runner.tscn # Phase 14 repeatable GPU benchmark, 22-test QA & 12-view visual QA harness
+    qa_verifier.gd    # Deterministic 30-test QA verification suite (Phases 10-15 economy, assets, fallbacks, ops, saves)
+    phase14_benchmark_runner.tscn # Phase 14/15 repeatable GPU benchmark, 30-test QA & visual QA harness
+    phase15_ui_visual_runner.tscn # Phase 15 7-view UI & gameplay visual QA capture runner
     phase13_visual_runner.tscn    # Phase 13 portable visual QA & benchmark runner
   tools/
     blender/          # Master Blender source (neon_nexus_master_assets.blend, Godot-ignored via .gdignore)

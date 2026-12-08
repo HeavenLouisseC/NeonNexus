@@ -224,6 +224,34 @@
 - **Visual QA (`12 / 12` Captures Inspected)**: District/Default/Wide Day & Night, Harbor close-up, Distant Skyline Dusk, Low/Med/High density progression, and Lv2–Lv5 upgrade tiers — zero visual regressions.
 - **Documentation Added**: `docs/PHASE_14_BASELINE_AUDIT.md`, `docs/PHASE_14_PERFORMANCE_FINDINGS.md`, `docs/PHASE_14_MCP_STATUS.md`, `docs/PHASE_14_WINDOWS_BUILD_REPORT.md`, `docs/PHASE_14_PERFORMANCE_REPORT.md`, and `docs/PHASE_14_FINAL_REPORT.md`.
 
+---
+
+## Phase 15 — Gameplay Depth, Business Management & Progression Systems (Completed)
+- **Date**: 2026-12-08
+- **Branch**: `feat/phase-15-gameplay-progression` (branched cleanly from verified Phase 14 commit `ea1884f`; `main` and Phases 12–14 branches preserved untouched).
+
+### Gameplay & Architecture Expansions (Reusing Existing Managers)
+1. **Business Operations & Plain-Language Diagnostics (`game_state.gd`, `economy_config.gd`, `economy_manager.gd`, `building_instance.gd`)**:
+   - Added persisted per-building `is_open` toggle (`set_building_open()`: paused buildings incur `35%` standby maintenance, `0` revenue/stock/RP, `0` macro synergy, and display a 3D `PAUSED` badge) and `pricing_tier` (`Budget / Standard / Premium` trading demand vs. unit margin).
+   - Added real service capacity utilization (`1.15x` flex ceiling), `demand_satisfaction`, `0–100` Business Health Score & Grade, and actionable root-cause `issues` / `diagnosis` text.
+2. **Employee Role Specialization & Strict Assignment Guards (`game_state.gd`, `economy_config.gd`, `economy_manager.gd`)**:
+   - Connected all 8 employee `ROLES` to bounded sector match bonuses (`+12%` sector match, `+8%` universal `Shift Manager`, capped at `2.00` productivity).
+   - Hardened `assign_employee(emp_id, plot_id) -> bool` and `hire_candidate()` to validate building existence, prevent duplicate assignments, and enforce peak staffing capacity.
+3. **Local Saturation, District Stage Gates & Simulation-Clock R&D (`business_catalog.gd`, `game_state.gd`, `progression_manager.gd`, `economy_manager.gd`)**:
+   - Added local same-type district saturation (`-6%` per duplicate beyond 2, capped `-18%`), Stage `1/2/3/4` district unlock requirements (`can_unlock_district()`, `get_district_summary()`), and simulation-clock timed research (`start_research()`, `cancel_active_research()` with `75%` Cash / `100%` RP refund, Lab speed `1.0x–1.75x`, ticked in `_process_hour_tick()`).
+4. **Deterministic 4-Rival Competition, Multi-Criteria Progression & Save `v2` (`game_state.gd`, `progression_manager.gd`, `save_manager.gd`)**:
+   - Added `Nova Horizon Tech` (Technology) alongside `Apex Retail Group`, `Vanguard Logistics`, and `Helios Capital Corp` with strategy profiles, discrete presence tiers (`Steady / Expanding / Dominant`), 100% deterministic logistic growth, Player Market Share bars, bounded sector demand pressure, and `rival_feed` headlines.
+   - Upgraded Stages 2–6 to multi-criteria progression (`valuation + businesses + profitability + categories + districts + research + acquisitions`), expanded objectives to `18`, added `progression_history`, and bumped `SaveManager.SAVE_VERSION = 2` with non-destructive `v1 -> v2` migration and pre-mutation corruption validation.
+5. **UI & Visual QA (`inspector_panel.gd`, `management_panels.gd`, `game_hud.gd`)**:
+   - Upgraded Inspector with Operational Diagnostics, Open/Pause, Budget/Standard/Premium pricing, capacity/demand/rival/saturation metrics, and role-match tags; upgraded Management Drawer with multi-criteria stage checklist, district plot/revenue telemetry, Business Portfolio filters/sort, Employee payroll/specialist indicators, Research active progress banner + confirmations, Rival Market Share & buyout confirmations, and Milestone History; added live Research `%` dock indicator in `GameHUD`.
+   - Visual QA caught & fixed an unwrapped `Next Stage` label clipping `Close [Esc]` in Overview; all **7 / 7** captures (`tests/phase15_ui_visual_runner.tscn`) re-verified clean.
+
+### Verification Results
+- **Automated QA (`tests/qa_verifier.gd`)**: **`30 / 30` PASS** (`0` failed, `0` skipped, `EXIT=0`) — all 22 preserved Phase 10–14 tests + 8 new Phase 15 tests (including Save `v1 -> v2` migration, corruption guard, and 30-day / 720-hour determinism).
+- **Performance Regression Check (`tests/phase14_benchmark_runner.tscn`, Intel Iris Xe, 1600×900)**: Zero draw-call regression across all 9 standard camera×density cells (`344/353/361` District, `377/403/403` Default, `471/484/488` Wide), `59.2 FPS` steady Default Low/Med/High, `58.5 / 57.7 FPS` 24-building stress, and `0` orphans across 3 scene reload cycles.
+- **Documentation Added**: `docs/PHASE_15_ARCHITECTURE_AUDIT.md`, `docs/PHASE_15_GAMEPLAY_DESIGN.md`, `docs/PHASE_15_ECONOMY_MODEL.md`, `docs/PHASE_15_SAVE_COMPATIBILITY.md`, `docs/PHASE_15_QA_REPORT.md`, and `docs/PHASE_15_FINAL_REPORT.md`.
+
+
 
 
 

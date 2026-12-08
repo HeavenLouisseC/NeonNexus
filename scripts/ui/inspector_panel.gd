@@ -35,6 +35,7 @@ func _ready() -> void:
 	GameState.building_constructed.connect(func(_p: String, _b: Dictionary): _refresh_if_visible())
 	GameState.building_upgraded.connect(func(_p: String, _l: int): _refresh_if_visible())
 	GameState.building_demolished.connect(func(_p: String): _refresh_if_visible())
+	GameState.building_operations_changed.connect(func(_p: String): _refresh_if_visible())
 	GameState.plot_purchased.connect(func(_p: String): _refresh_if_visible())
 	GameState.district_unlocked.connect(func(_d: String): _refresh_if_visible())
 	GameState.employees_changed.connect(_refresh_if_visible)
@@ -156,21 +157,31 @@ func _restore_scroll(y: int) -> void:
 
 func _build_locked_district_inspector(did: String, dinfo: Dictionary) -> void:
 	var dcol: Color = dinfo.get("color", UITheme.CYAN)
-	_add_header(str(dinfo["name"]), "District Locked", dcol)
+	var check: Dictionary = GameState.can_unlock_district(did)
+	var min_st: int = int(dinfo.get("min_stage", 1))
+	_add_header(str(dinfo["name"]), "District Locked  •  Stage %d+" % min_st, dcol)
 	var desc := UITheme.make_label(str(dinfo.get("description", "")), 12, UITheme.TEXT_MAIN)
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_content.add_child(desc)
 
 	var cost: float = float(dinfo.get("unlock_cost", 0.0))
 	_add_kv(_content, "Unlock License", FormatUtils.money(cost), UITheme.GOLD)
+	_add_kv(_content, "Required Stage", "Stage %d (%s)" % [min_st, str(BusinessCatalog.get_stage_info(min_st).get("title", ""))], UITheme.EMERALD if GameState.current_stage >= min_st else UITheme.AMBER)
+	_add_kv(_content, "Commercial Parcels", "12 Buildable Plots", UITheme.CYAN)
 	_add_kv(_content, "Specialization", "+%d%% %s" % [int(float(dinfo.get("bonus_pct", 0.0)) * 100.0), str(dinfo.get("bonus_category", ""))], dcol)
 
 	var btn := Button.new()
 	btn.text = "Unlock %s (%s)" % [str(dinfo["name"]), FormatUtils.money(cost)]
-	btn.disabled = not GameState.can_afford(cost)
+	btn.disabled = not bool(check["ok"])
+	if not bool(check["ok"]):
+		btn.tooltip_text = str(check["reason"])
 	UITheme.style_button(btn, dcol, true, 13)
 	btn.pressed.connect(func(): GameState.unlock_district(did))
 	_content.add_child(btn)
+	if not bool(check["ok"]):
+		var rl := UITheme.make_label(str(check["reason"]), 11, UITheme.AMBER)
+		rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_content.add_child(rl)
 
 
 func _build_purchasable_plot_inspector(plot_id: String, p: Dictionary, dinfo: Dictionary, dcol: Color) -> void:
@@ -252,22 +263,88 @@ func _build_business_inspector(plot_id: String, district_name: String) -> void:
 	var stars: String = "*".repeat(lv)
 	_add_header(def.display_name, "%s  •  Lv.%d/%d %s  •  %s" % [def.category, lv, def.max_level, stars, district_name], def.neon_color)
 
-	# Status pill
+	# Status & Health pills
 	var status: String = str(fin.get("status", "Active"))
+	var is_open: bool = bool(fin.get("is_open", true))
+	var health_score: int = int(fin.get("health_score", 100))
+	var health_grade: String = str(fin.get("health_grade", "Healthy"))
 	var st_col: Color = UITheme.EMERALD
-	if status.begins_with("Operating at Loss"):
+	if not is_open:
+		st_col = UITheme.TEXT_DIM
+	elif status.begins_with("Operating at Loss"):
 		st_col = UITheme.ROSE
 	elif status.begins_with("Understaffed") or status == "Supply Bottleneck":
 		st_col = UITheme.AMBER
 	elif status == "Booming":
 		st_col = UITheme.CYAN
 
-	var badge_row := HBoxContainer.new()
+	var h_col: Color = UITheme.EMERALD if health_score >= 70 else (UITheme.AMBER if health_score >= 45 else UITheme.ROSE)
+	if not is_open:
+		h_col = UITheme.TEXT_DIM
+
+	var badge_row := HFlowContainer.new()
+	badge_row.add_theme_constant_override("h_separation", 6)
+	badge_row.add_theme_constant_override("v_separation", 4)
 	badge_row.add_child(UITheme.make_badge(status, st_col))
+	badge_row.add_child(UITheme.make_badge("Health %d (%s)" % [health_score, health_grade], h_col))
 	var dist_b: float = float(fin.get("district_bonus", 0.0))
 	if dist_b > 0.01:
 		badge_row.add_child(UITheme.make_badge("+%d%% District" % int(round(dist_b * 100.0)), UITheme.GOLD))
 	_content.add_child(badge_row)
+
+	# Plain-language Business Health Diagnosis Card
+	var diag_issues: Array = fin.get("issues", [])
+	var diag_card := PanelContainer.new()
+	UITheme.style_panel(diag_card, UITheme.BG_CARD, h_col if not diag_issues.is_empty() else UITheme.BORDER_SUBTLE, 8, 10, 7)
+	var dvb := VBoxContainer.new()
+	dvb.add_theme_constant_override("separation", 3)
+	diag_card.add_child(dvb)
+	if diag_issues.is_empty():
+		var ok_l := UITheme.make_label("Diagnosis: " + str(fin.get("diagnosis", "Operating smoothly.")), 11, UITheme.EMERALD)
+		ok_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dvb.add_child(ok_l)
+	else:
+		dvb.add_child(UITheme.make_label("OPERATIONAL DIAGNOSTICS", 10, h_col))
+		for iss_idx in range(mini(3, diag_issues.size())):
+			var il := UITheme.make_label("• " + str(diag_issues[iss_idx]), 11, UITheme.TEXT_MAIN)
+			il.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			dvb.add_child(il)
+	_content.add_child(diag_card)
+
+	# Operational Controls: Open/Pause Toggle & Pricing Strategy (Budget / Standard / Premium)
+	var ops_card := PanelContainer.new()
+	UITheme.style_panel(ops_card, UITheme.BG_CARD, UITheme.BORDER_SUBTLE, 8, 10, 8)
+	var ovb := VBoxContainer.new()
+	ovb.add_theme_constant_override("separation", 6)
+	ops_card.add_child(ovb)
+
+	var toggle_btn := Button.new()
+	toggle_btn.text = "Pause Operations (Standby 35% Maint)" if is_open else "Resume Business Operations"
+	UITheme.style_button(toggle_btn, UITheme.AMBER if is_open else UITheme.EMERALD, not is_open, 11)
+	toggle_btn.pressed.connect(func(): GameState.set_building_open(plot_id, not is_open))
+	ovb.add_child(toggle_btn)
+
+	ovb.add_child(UITheme.make_label("PRICING STRATEGY", 10, UITheme.TEXT_DIM))
+	var price_row := HBoxContainer.new()
+	price_row.add_theme_constant_override("separation", 5)
+	var cur_tier: int = int(fin.get("pricing_tier", 1))
+	var tier_tips: Array[String] = [
+		"Budget: +18% Demand, -12% Margin (best for low demand or saturated districts)",
+		"Standard: Balanced Demand and Margin",
+		"Premium: -14% Demand, +16% Margin (best when demand exceeds capacity)",
+	]
+	for ti in range(3):
+		var pbtn := Button.new()
+		pbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pbtn.text = EconomyConfig.PRICING_NAMES[ti]
+		pbtn.tooltip_text = tier_tips[ti]
+		pbtn.disabled = not is_open
+		UITheme.style_button(pbtn, UITheme.CYAN, cur_tier == ti and is_open, 11)
+		var cap_ti: int = ti
+		pbtn.pressed.connect(func(): GameState.set_building_pricing(plot_id, cap_ti))
+		price_row.add_child(pbtn)
+	ovb.add_child(price_row)
+	_content.add_child(ops_card)
 
 	# Financials card
 	var fin_card := PanelContainer.new()
@@ -293,7 +370,7 @@ func _build_business_inspector(plot_id: String, district_name: String) -> void:
 		_add_kv(fvb, "Research Output", "+%.1f RP/day" % rp_day, UITheme.PURPLE)
 	_content.add_child(fin_card)
 
-	# Efficiency gauges
+	# Efficiency, Demand & Capacity gauges
 	var eff: float = float(fin.get("overall_efficiency", 0.0))
 	_add_kv(_content, "Overall Efficiency", FormatUtils.percent(eff), UITheme.EMERALD if eff >= 0.9 else UITheme.AMBER)
 	var pb := ProgressBar.new()
@@ -302,8 +379,17 @@ func _build_business_inspector(plot_id: String, district_name: String) -> void:
 	UITheme.style_progress(pb, UITheme.EMERALD if eff >= 0.9 else UITheme.AMBER)
 	_content.add_child(pb)
 
-	_add_kv(_content, "Customer Demand", FormatUtils.percent(float(fin.get("demand_factor", 1.0))), UITheme.CYAN)
+	_add_kv(_content, "Local Customer Demand", FormatUtils.percent(float(fin.get("demand_factor", 1.0))), UITheme.CYAN)
+	var cap_u: float = float(fin.get("capacity_utilization", 0.0))
+	var dem_s: float = float(fin.get("demand_satisfaction", 1.0))
+	_add_kv(_content, "Capacity Used / Demand Met", "%d%% / %d%%" % [int(round(cap_u * 100.0)), int(round(dem_s * 100.0))], UITheme.EMERALD if dem_s >= 0.92 else UITheme.AMBER)
 	_add_kv(_content, "Supply Chain Eff.", FormatUtils.percent(float(fin.get("supply_efficiency", 1.0))), UITheme.CYAN)
+	var sat_p: float = float(fin.get("saturation_penalty", 0.0))
+	if sat_p > 0.005:
+		_add_kv(_content, "District Saturation", "-%d%%" % int(round(sat_p * 100.0)), UITheme.AMBER)
+	var riv_p: float = float(fin.get("rival_pressure", 0.0))
+	if riv_p > 0.005:
+		_add_kv(_content, "Rival Demand Pressure", "-%d%%" % int(round(riv_p * 100.0)), UITheme.ROSE)
 
 	# Staff Management inline
 	_content.add_child(UITheme.make_divider())
@@ -370,7 +456,10 @@ func _build_business_inspector(plot_id: String, district_name: String) -> void:
 			var ehb := HBoxContainer.new()
 			ehb.add_theme_constant_override("separation", 6)
 			var sk: int = int(emp["skill"])
-			var el := UITheme.make_label("%s (Lv.%d)" % [str(emp["name"]), sk], 11, UITheme.TEXT_MAIN)
+			var rbonus: float = GameState.get_role_match_bonus(emp, def.category)
+			var rtag: String = " [+%d%%]" % int(round(rbonus * 100.0)) if rbonus > 0.001 else ""
+			var el := UITheme.make_label("%s (Lv.%d%s)" % [str(emp["name"]), sk, rtag], 11, UITheme.EMERALD if rbonus > 0.001 else UITheme.TEXT_MAIN)
+			el.tooltip_text = "%s • %s/day" % [str(emp.get("role", "")), FormatUtils.money(float(emp["salary"]))]
 			el.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			ehb.add_child(el)
 			if sk < 5:

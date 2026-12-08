@@ -336,6 +336,10 @@ func _update_dock_highlights() -> void:
 		UITheme.style_button(btn, info["col"], is_open, 12)
 		if tid == "objectives" and unclaimed > 0:
 			btn.text = "Objectives (%d)" % unclaimed
+		elif tid == "research" and not GameState.active_research.is_empty():
+			var ar: Dictionary = GameState.active_research
+			var pct: int = clampi(int(round((float(ar.get("hours_done", 0.0)) / maxf(1.0, float(ar.get("hours_required", 12.0)))) * 100.0)), 0, 99)
+			btn.text = "Research %d%%" % pct
 		else:
 			btn.text = str(info["base_label"])
 
@@ -362,6 +366,8 @@ func _connect_signals() -> void:
 	GameState.building_upgraded.connect(func(_p: String, _l: int): _refresh_onboarding())
 	GameState.plot_purchased.connect(func(_p: String): _refresh_onboarding())
 	GameState.objective_updated.connect(_update_dock_highlights)
+	GameState.research_progress_changed.connect(func(_ar: Dictionary): _update_dock_highlights())
+	GameState.research_unlocked.connect(func(_r: String): _update_dock_highlights())
 	GameState.market_event_changed.connect(func(_e: Dictionary): _refresh_event_pill())
 	GameState.game_loaded.connect(func():
 		_refresh_hud()
