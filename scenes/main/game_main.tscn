@@ -1,0 +1,14 @@
+[gd_scene format=3 uid="uid://bfliktvbe7eww"]
+
+[ext_resource type="Script" uid="uid://cedovqywiaump" path="res://scripts/core/game_main.gd" id="1_chfeo"]
+[ext_resource type="Script" uid="uid://bkqbqr3we5ejm" path="res://scripts/city/city_world.gd" id="2_by5c5"]
+[ext_resource type="Script" uid="uid://celub72yfb5re" path="res://scripts/ui/game_hud.gd" id="3_by5c5"]
+
+[node name="GameMain" type="Node3D" unique_id=392357448]
+script = ExtResource("1_chfeo")
+
+[node name="CityWorld" type="Node3D" parent="." unique_id=1172979765]
+script = ExtResource("2_by5c5")
+
+[node name="GameHUD" type="CanvasLayer" parent="." unique_id=2113863005]
+script = ExtResource("3_by5c5")

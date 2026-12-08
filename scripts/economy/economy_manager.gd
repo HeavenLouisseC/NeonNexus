@@ -1,0 +1,443 @@
+extends Node
+
+## Real-time and daily economic simulation engine for NEON NEXUS.
+## All HUD, Building Inspector, Economy Report, and test statistics derive directly from here.
+
+var _last_whole_hour: int = 8
+var _accum_day_revenue: float = 0.0
+var _accum_day_expenses: float = 0.0
+var _accum_day_rp: float = 0.0
+
+
+func _ready() -> void:
+	GameState.game_reset.connect(_on_game_reset)
+	GameState.game_loaded.connect(_on_game_loaded)
+	GameState.state_mutated.connect(recalculate_snapshot)
+	recalculate_snapshot()
+
+
+func _on_game_reset() -> void:
+	_last_whole_hour = int(floor(GameState.hour))
+	_accum_day_revenue = 0.0
+	_accum_day_expenses = 0.0
+	_accum_day_rp = 0.0
+	recalculate_snapshot()
+
+
+func _on_game_loaded() -> void:
+	_last_whole_hour = int(floor(GameState.hour))
+	_accum_day_revenue = 0.0
+	_accum_day_expenses = 0.0
+	_accum_day_rp = 0.0
+	recalculate_snapshot()
+
+
+func _process(delta: float) -> void:
+	if not GameState.session_active:
+		return
+	var speed_mult: float = GameState.get_speed_multiplier()
+	if speed_mult <= 0.0:
+		return
+
+	var hours_delta: float = (delta / GameState.DAY_LENGTH_SECONDS) * 24.0 * speed_mult
+	GameState.hour += hours_delta
+
+	var current_whole_hour: int = int(floor(GameState.hour))
+	while _last_whole_hour < current_whole_hour:
+		_last_whole_hour += 1
+		_process_hour_tick(_last_whole_hour)
+		if _last_whole_hour >= 24:
+			GameState.hour -= 24.0
+			_last_whole_hour -= 24
+			current_whole_hour -= 24
+			_complete_day()
+
+	GameState.time_updated.emit(GameState.day, GameState.hour)
+
+
+func _process_hour_tick(completed_hour: int) -> void:
+	var snap: Dictionary = recalculate_snapshot()
+	var hourly_rev: float = float(snap["revenue"]) / 24.0
+	var hourly_exp: float = float(snap["expenses"]) / 24.0
+	var hourly_rp: float = float(snap["rp_per_day"]) / 24.0
+
+	_accum_day_revenue += hourly_rev
+	_accum_day_expenses += hourly_exp
+	_accum_day_rp += hourly_rp
+
+	if hourly_rev > 0.0:
+		GameState.add_cash(hourly_rev, true)
+	if hourly_exp > 0.0:
+		GameState.force_deduct_cash(hourly_exp, true)
+	if hourly_rp > 0.0:
+		GameState.add_research_points(hourly_rp)
+
+	# Update per-building cumulative earnings & trigger floating 3D cash indicators every 6 hours
+	var show_popups: bool = (completed_hour % 6 == 0)
+	var per_b: Dictionary = snap["per_building"]
+	for pid in per_b:
+		var fin: Dictionary = per_b[pid]
+		var hr_profit: float = float(fin["daily_profit"]) / 24.0
+		if GameState.buildings.has(pid):
+			GameState.buildings[pid]["total_earned"] = float(GameState.buildings[pid].get("total_earned", 0.0)) + hr_profit
+		if show_popups and absf(hr_profit * 6.0) >= 25.0:
+			GameState.floating_cash_requested.emit(pid, hr_profit * 6.0)
+
+	# Periodic objective/stage check
+	if completed_hour % 4 == 0:
+		ProgressionManager.evaluate_all()
+
+
+func _complete_day() -> void:
+	# Settle daily loan interest if any
+	var loan_interest: float = 0.0
+	if GameState.loan_balance > 0.0:
+		loan_interest = round(GameState.loan_balance * GameState.get_daily_loan_interest_rate())
+		GameState.force_deduct_cash(loan_interest, true)
+		_accum_day_expenses += loan_interest
+
+	var net_day: float = _accum_day_revenue - _accum_day_expenses
+	if net_day > GameState.peak_daily_profit:
+		GameState.peak_daily_profit = net_day
+
+	var snap: Dictionary = recalculate_snapshot()
+	var summary: Dictionary = {
+		"day": GameState.day,
+		"revenue": round(_accum_day_revenue),
+		"expenses": round(_accum_day_expenses),
+		"profit": round(net_day),
+		"cash": round(GameState.cash),
+		"valuation": round(GameState.get_total_valuation()),
+		"loan_interest": loan_interest,
+	}
+	GameState.daily_history.append(summary)
+	if GameState.daily_history.size() > 30:
+		GameState.daily_history.pop_front()
+
+	# Check meaningful per-building economic notifications
+	_check_economic_alerts(snap)
+
+	# Advance day
+	GameState.day += 1
+	_accum_day_revenue = 0.0
+	_accum_day_expenses = 0.0
+	_accum_day_rp = 0.0
+
+	GameState.day_completed.emit(GameState.day, summary)
+	ProgressionManager.on_new_day(GameState.day, summary)
+
+	# Clear periodic autosave every 5 in-game days
+	if AudioManager.autosave_enabled and GameState.day % 5 == 0:
+		var sm := get_node_or_null("/root/SaveManager")
+		if sm != null and sm.has_method("save_autosave"):
+			sm.call("save_autosave")
+
+
+func _check_economic_alerts(snap: Dictionary) -> void:
+	var per_b: Dictionary = snap["per_building"]
+	var alerted_bottleneck: bool = false
+	for pid in per_b:
+		if not GameState.buildings.has(pid):
+			continue
+		var b: Dictionary = GameState.buildings[pid]
+		var fin: Dictionary = per_b[pid]
+		var def: BusinessDefinition = BusinessCatalog.get_definition(str(b["business_id"]))
+		if def == null:
+			continue
+		var prof: float = float(fin["daily_profit"])
+		if prof > 100.0 and not bool(b.get("was_profitable", false)):
+			b["was_profitable"] = true
+			b["alerted_loss"] = false
+			GameState.push_notification(
+				"Profitable Business!",
+				"%s is now generating %s/day profit." % [def.display_name, FormatUtils.money_signed(prof)],
+				"success"
+			)
+		elif prof < -50.0 and not bool(b.get("alerted_loss", false)):
+			b["alerted_loss"] = true
+			GameState.push_notification(
+				"Operating at a Loss",
+				"%s is losing %s/day (%s)." % [def.display_name, FormatUtils.money(absf(prof)), str(fin["status"])],
+				"warning"
+			)
+		elif not alerted_bottleneck and str(fin["status"]) == "Supply Bottleneck":
+			alerted_bottleneck = true
+			GameState.push_notification(
+				"Supply Chain Bottleneck",
+				"Build Farms, Factories, or Warehouses to boost Retail & Food efficiency!",
+				"warning"
+			)
+
+
+# --- City-Wide Macro Modifiers ---
+func compute_city_factors() -> Dictionary:
+	var pop: int = GameState.get_city_population()
+	var supply_output: float = 0.0
+	var supply_demand: float = 0.0
+	var logistics_bonus: float = ProgressionManager.get_logistics_research_bonus()
+	var automation_floor: float = 0.28 + ProgressionManager.get_automation_floor_research()
+	var finance_synergy: float = 0.0
+	var retail_food_count: int = 0
+
+	for pid in GameState.buildings:
+		var b: Dictionary = GameState.buildings[pid]
+		var def: BusinessDefinition = BusinessCatalog.get_definition(str(b["business_id"]))
+		if def == null:
+			continue
+		var lv: int = int(b["level"])
+		if def.supply_output > 0.0:
+			supply_output += def.supply_output * float(lv)
+		if def.category == "Retail" or def.category == "Food":
+			supply_demand += def.production_capacity * 0.14 * float(lv)
+			retail_food_count += 1
+		if def.logistics_bonus > 0.0:
+			logistics_bonus += def.logistics_bonus * float(lv)
+		if def.automation_bonus > 0.0:
+			automation_floor += def.automation_bonus * float(lv)
+		if def.finance_bonus > 0.0:
+			finance_synergy += def.finance_bonus * (1.0 + float(lv - 1) * 0.35)
+
+	logistics_bonus = clampf(logistics_bonus, 0.0, 0.75)
+	automation_floor = clampf(automation_floor, 0.25, 0.85)
+	finance_synergy = clampf(finance_synergy, 0.0, 2.50)
+
+	# Customer demand scales organically with city population, Stage 6 prestige, marketing research, and market events
+	var pop_factor: float = 0.88 + clampf(float(pop) / 1400.0, 0.0, 0.95)
+	var event_demand: float = float(GameState.active_event.get("demand_mod", 0.0))
+	var stage6_bonus: float = 0.25 if GameState.current_stage >= 6 else 0.0
+	var demand_mult: float = maxf(0.55, pop_factor + ProgressionManager.get_demand_research_bonus() + event_demand + stage6_bonus)
+
+	# Supply chain health for Retail & Food
+	var supply_ratio: float = 1.0
+	var supply_bottleneck: bool = false
+	if supply_demand > 0.0:
+		if retail_food_count <= 2 and supply_output <= 0.0:
+			supply_ratio = 0.94 # Gentle early-game startup grace
+		else:
+			var coverage: float = supply_output / maxf(1.0, supply_demand)
+			if coverage < 0.55:
+				supply_ratio = lerpf(0.76, 0.95, coverage / 0.55)
+				supply_bottleneck = (retail_food_count >= 3)
+			else:
+				supply_ratio = clampf(0.95 + (coverage - 0.55) * 0.32, 0.95, 1.35)
+
+	var supply_cost_discount: float = clampf(supply_output / maxf(80.0, supply_demand * 2.5), 0.0, 0.30)
+
+	return {
+		"population": pop,
+		"demand_mult": demand_mult,
+		"supply_output": supply_output,
+		"supply_demand": supply_demand,
+		"supply_ratio": supply_ratio,
+		"supply_bottleneck": supply_bottleneck,
+		"supply_cost_discount": supply_cost_discount,
+		"logistics_bonus": logistics_bonus,
+		"automation_floor": automation_floor,
+		"finance_synergy": finance_synergy,
+	}
+
+
+# --- Single Building Deterministic Financial Calculation ---
+func calculate_building_financials(plot_id: String, city_factors: Dictionary = {}) -> Dictionary:
+	if not GameState.buildings.has(plot_id):
+		return {}
+	if city_factors.is_empty():
+		city_factors = compute_city_factors()
+
+	var b: Dictionary = GameState.buildings[plot_id]
+	var def: BusinessDefinition = BusinessCatalog.get_definition(str(b["business_id"]))
+	if def == null:
+		return {}
+
+	var lv: int = int(b["level"])
+	var req_emp: int = def.get_required_employees(lv)
+	var assigned: Array[Dictionary] = GameState.get_employees_for_plot(plot_id)
+	var assigned_count: int = assigned.size()
+
+	# 1. Staffing & Productivity Efficiency
+	var total_salaries: float = 0.0
+	var prod_sum: float = 0.0
+	var salary_discount: float = ProgressionManager.get_salary_discount()
+	for emp in assigned:
+		total_salaries += float(emp["salary"]) * (1.0 - salary_discount)
+		prod_sum += float(emp.get("productivity", 1.0))
+
+	var auto_floor: float = float(city_factors["automation_floor"])
+	var staff_eff: float = 1.0
+	if req_emp > 0:
+		if assigned_count == 0:
+			staff_eff = auto_floor
+		else:
+			var avg_prod: float = (prod_sum / float(assigned_count)) + ProgressionManager.get_staff_productivity_bonus()
+			var coverage: float = minf(1.25, float(assigned_count) / float(req_emp))
+			staff_eff = maxf(auto_floor, coverage * avg_prod)
+
+	# 2. Supply & Logistics Efficiency
+	var supply_eff: float = 1.0 + float(city_factors["logistics_bonus"]) * 0.5
+	var is_bottleneck: bool = false
+	if def.category == "Retail" or def.category == "Food":
+		supply_eff = float(city_factors["supply_ratio"]) + float(city_factors["logistics_bonus"]) * 0.65
+		is_bottleneck = bool(city_factors["supply_bottleneck"])
+
+	# 3. District Specialization Bonus
+	var plot_data: Dictionary = GameState.plots.get(plot_id, {})
+	var did: String = str(plot_data.get("district_id", ""))
+	var dist_bonus: float = 0.0
+	if did == "neon_quarter" and (def.category == "Retail" or def.category == "Civic"):
+		dist_bonus = 0.10
+	elif did == "harbor_industrial" and def.category == "Industrial":
+		dist_bonus = 0.20
+	elif did == "midtown_commerce" and (def.category == "Food" or def.category == "Entertainment"):
+		dist_bonus = 0.20
+	elif did == "apex_spire" and (def.category == "Technology" or def.category == "Financial"):
+		dist_bonus = 0.25
+
+	# 4. Demand, Research, Event & Finance Multipliers
+	var demand_fac: float = float(city_factors["demand_mult"])
+	var event_cat_bonuses: Dictionary = GameState.active_event.get("category_bonus", {})
+	var event_cat_mod: float = float(event_cat_bonuses.get(def.category, 0.0))
+	var research_global: float = ProgressionManager.get_revenue_bonus_global()
+	var research_cat: float = ProgressionManager.get_category_research_bonus(def.category)
+	var high_lv_bonus: float = ProgressionManager.get_high_level_bonus() if lv >= 3 else 0.0
+	var fin_synergy: float = float(city_factors["finance_synergy"])
+
+	var rev_mult: float = (1.0 + dist_bonus + event_cat_mod + research_global + research_cat + high_lv_bonus + fin_synergy)
+	var daily_revenue: float = def.base_revenue * def.get_level_revenue_mult(lv) * demand_fac * staff_eff * supply_eff * rev_mult
+
+	# 5. Expenses Calculation (Maintenance + Resources + Salaries + Property Upkeep)
+	var cost_red: float = ProgressionManager.get_cost_reduction()
+	var res_disc: float = clampf(ProgressionManager.get_resource_discount() + float(city_factors["supply_cost_discount"]), 0.0, 0.55)
+	var event_cost_mod: float = float(GameState.active_event.get("cost_mod", 0.0))
+	var cost_env_mult: float = maxf(0.45, 1.0 - cost_red + event_cost_mod)
+
+	var maint: float = def.base_maintenance * def.get_level_maint_mult(lv) * cost_env_mult
+	var res_cost: float = def.base_resource_cost * def.get_level_revenue_mult(lv) * (1.0 - res_disc) * cost_env_mult * clampf(staff_eff, 0.35, 1.4)
+	var prop_tax: float = float(plot_data.get("price", 0.0)) * 0.012
+	var daily_expenses: float = maint + res_cost + total_salaries + prop_tax
+	var daily_profit: float = daily_revenue - daily_expenses
+
+	# 6. Research Point Output
+	var rp_day: float = 0.0
+	if def.research_points_per_day > 0.0:
+		rp_day = def.research_points_per_day * float(lv) * clampf(staff_eff, 0.3, 1.5) * ProgressionManager.get_rp_multiplier()
+
+	# 7. Operational Status Label
+	var overall_eff: float = clampf((staff_eff * 0.65 + clampf(supply_eff, 0.5, 1.4) * 0.35), 0.0, 1.6)
+	var status_label: String = "Optimal"
+	if daily_profit < 0.0:
+		status_label = "Operating at Loss"
+	elif req_emp > 0 and assigned_count < req_emp:
+		status_label = "Understaffed (%d/%d)" % [assigned_count, req_emp]
+	elif is_bottleneck:
+		status_label = "Supply Bottleneck"
+	elif overall_eff >= 1.15:
+		status_label = "Booming"
+	else:
+		status_label = "Profitable"
+
+	return {
+		"plot_id": plot_id,
+		"business_id": def.id,
+		"display_name": def.display_name,
+		"category": def.category,
+		"level": lv,
+		"daily_revenue": daily_revenue,
+		"daily_expenses": daily_expenses,
+		"daily_profit": daily_profit,
+		"maintenance": maint,
+		"resource_cost": res_cost,
+		"salaries": total_salaries,
+		"property_tax": prop_tax,
+		"staff_assigned": assigned_count,
+		"staff_required": req_emp,
+		"staff_efficiency": staff_eff,
+		"demand_factor": demand_fac,
+		"supply_efficiency": supply_eff,
+		"overall_efficiency": overall_eff,
+		"rp_per_day": rp_day,
+		"district_bonus": dist_bonus,
+		"status": status_label,
+	}
+
+
+func recalculate_snapshot() -> Dictionary:
+	var city_factors: Dictionary = compute_city_factors()
+	var total_rev: float = 0.0
+	var total_exp: float = 0.0
+	var total_maint: float = 0.0
+	var total_res: float = 0.0
+	var total_sal: float = 0.0
+	var total_tax: float = 0.0
+	var total_rp: float = 2.5 # Baseline entrepreneur R&D insight so players aren't softlocked before building a Lab
+	var per_building: Dictionary = {}
+	var rev_by_category: Dictionary = {}
+
+	for cat in BusinessCatalog.CATEGORIES:
+		rev_by_category[cat] = 0.0
+
+	for pid in GameState.buildings:
+		var fin: Dictionary = calculate_building_financials(pid, city_factors)
+		if fin.is_empty():
+			continue
+		per_building[pid] = fin
+		total_rev += float(fin["daily_revenue"])
+		total_exp += float(fin["daily_expenses"])
+		total_maint += float(fin["maintenance"])
+		total_res += float(fin["resource_cost"])
+		total_sal += float(fin["salaries"])
+		total_tax += float(fin["property_tax"])
+		total_rp += float(fin["rp_per_day"])
+		var cat: String = str(fin["category"])
+		rev_by_category[cat] = float(rev_by_category.get(cat, 0.0)) + float(fin["daily_revenue"])
+
+		# Cache live values on building state for easy inspection
+		GameState.buildings[pid]["last_daily_revenue"] = float(fin["daily_revenue"])
+		GameState.buildings[pid]["last_daily_expenses"] = float(fin["daily_expenses"])
+		GameState.buildings[pid]["last_daily_profit"] = float(fin["daily_profit"])
+		GameState.buildings[pid]["last_efficiency"] = float(fin["overall_efficiency"])
+		GameState.buildings[pid]["status"] = str(fin["status"])
+
+	# Include idle/unassigned employee salaries in total expenses!
+	var salary_discount: float = ProgressionManager.get_salary_discount()
+	var idle_sal: float = 0.0
+	for emp in GameState.employees:
+		if str(emp["assigned_plot_id"]).is_empty():
+			idle_sal += float(emp["salary"]) * (1.0 - salary_discount)
+	total_sal += idle_sal
+	total_exp += idle_sal
+
+	# Projected daily loan interest
+	var loan_interest: float = GameState.loan_balance * GameState.get_daily_loan_interest_rate()
+	total_exp += loan_interest
+
+	var snapshot: Dictionary = {
+		"revenue": total_rev,
+		"expenses": total_exp,
+		"net_profit": total_rev - total_exp,
+		"maintenance": total_maint,
+		"resource_cost": total_res,
+		"salaries": total_sal,
+		"idle_salaries": idle_sal,
+		"property_tax": total_tax,
+		"loan_interest": loan_interest,
+		"rp_per_day": total_rp,
+		"per_building": per_building,
+		"rev_by_category": rev_by_category,
+		"city_factors": city_factors,
+	}
+	GameState.last_economy_snapshot = snapshot
+	GameState.economy_updated.emit(snapshot)
+	return snapshot
+
+
+## Helper for deterministic QA verification: runs N simulated hours cleanly without waiting real time.
+func debug_simulate_hours(hours_count: int) -> Dictionary:
+	for _i in range(hours_count):
+		_last_whole_hour += 1
+		_process_hour_tick(_last_whole_hour)
+		if _last_whole_hour >= 24:
+			_last_whole_hour -= 24
+			_complete_day()
+	GameState.hour = float(_last_whole_hour)
+	GameState.time_updated.emit(GameState.day, GameState.hour)
+	return recalculate_snapshot()
