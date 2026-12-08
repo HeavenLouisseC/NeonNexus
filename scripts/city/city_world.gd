@@ -20,6 +20,7 @@ var living_sim: LivingCitySim
 var _plot_visuals: Dictionary = {} # plot_id -> {pad_mesh, frame_mesh, body, label}
 var _building_nodes: Dictionary = {} # plot_id -> BuildingInstance
 var _lamp_mats: Array[StandardMaterial3D] = []
+var _skyline_glow_mats: Array[StandardMaterial3D] = []
 
 var _hovered_plot_id: String = ""
 var _ghost_node: Node3D = null
@@ -29,6 +30,7 @@ var _pulse_time: float = 0.0
 var _env_unit_box: BoxMesh = null
 var _env_mat_cache: Dictionary = {}
 var custom_props_loaded: int = 0
+var custom_skyline_batches: int = 0
 
 
 func _ready() -> void:
@@ -187,6 +189,10 @@ func _update_day_night_lighting(hour: float) -> void:
 	for lm in _lamp_mats:
 		if is_instance_valid(lm):
 			lm.emission_energy_multiplier = lamp_energy
+	var sky_energy: float = lerpf(0.28, 1.45, night_factor)
+	for sm in _skyline_glow_mats:
+		if is_instance_valid(sm):
+			sm.emission_energy_multiplier = sky_energy
 
 
 func _cached_env_mat(color: Color, roughness: float = 0.75, metallic: float = 0.08, emit: Color = Color.BLACK, emit_energy: float = 0.0) -> StandardMaterial3D:
@@ -430,15 +436,28 @@ func _build_city_environment() -> void:
 		_make_box_mesh(env_root, Vector3(1.3, 0.09, 0.45), Vector3(5.2, 0.01, cw), Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.95, 0.45, 0.88), 0.55)
 		_make_box_mesh(env_root, Vector3(1.3, 0.09, 0.45), Vector3(-5.2, 0.01, cw), Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.95, 0.45, 0.88), 0.55)
 
-	# Harbor Industrial Waterfront Freight Piers, Cranes & Stacked Shipping Containers (NW District Personality)
+	# Harbor Industrial Waterfront Freight Piers, Ship-to-Shore Cranes, Reach-Stackers & Stacked Shipping Containers
 	var container_cols: Array[Color] = [Color(0.92, 0.45, 0.16), Color(0.14, 0.56, 0.64), Color(0.88, 0.72, 0.18)]
 	var cont_dark := _cached_env_mat(Color(0.14, 0.16, 0.20), 0.65, 0.35)
+	var crane_beacon := _cached_env_mat(Color(1.0, 0.75, 0.18), 0.2, 0.0, Color(1.0, 0.75, 0.18), 2.1)
+	var crane_mats: Dictionary = {
+		"Mat_PropDark": _cached_env_mat(Color(0.14, 0.17, 0.23), 0.65, 0.32),
+		"Mat_PropBase": _cached_env_mat(Color(0.24, 0.27, 0.34), 0.50, 0.36),
+		"Mat_PropAccent": _cached_env_mat(Color(0.92, 0.68, 0.16), 0.42, 0.36),
+		"Mat_PropGlass": _cached_env_mat(Color(0.14, 0.34, 0.52), 0.16, 0.55, Color(0.14, 0.42, 0.62), 0.40),
+		"Mat_PropNeon": crane_beacon,
+	}
+	var any_custom_crane: bool = false
 	for pier_idx in range(2):
 		var pier_x: float = -34.0 if pier_idx == 0 else -18.0
 		_make_box_mesh(env_root, Vector3(5.6, 0.65, 8.2), Vector3(pier_x, -0.5, -43.5), Color(0.14, 0.17, 0.24), 0.8)
-		_make_box_mesh(env_root, Vector3(0.55, 5.4, 0.55), Vector3(pier_x - 1.5, 2.3, -44.2), Color(0.85, 0.62, 0.16), 0.45, 0.35)
-		_make_box_mesh(env_root, Vector3(5.6, 0.45, 0.55), Vector3(pier_x + 0.5, 4.9, -44.2), Color(0.95, 0.72, 0.18), 0.4, 0.35)
-		_make_box_mesh(env_root, Vector3(0.35, 0.35, 0.35), Vector3(pier_x - 1.5, 5.25, -44.2), Color(1.0, 0.75, 0.18), 0.2, 0.0, Color(1.0, 0.75, 0.18), 1.8)
+		# Bespoke Blender Ship-to-Shore Gantry Crane (boom reaches -Z North over Neon Bay water!) with procedural fallback
+		if _spawn_custom_prop(env_root, "harbor_crane", Vector3(pier_x - 1.15, -0.18, -43.2), 0.0, crane_mats):
+			any_custom_crane = true
+		else:
+			_make_box_mesh(env_root, Vector3(0.55, 5.4, 0.55), Vector3(pier_x - 1.5, 2.3, -44.2), Color(0.85, 0.62, 0.16), 0.45, 0.35)
+			_make_box_mesh(env_root, Vector3(5.6, 0.45, 0.55), Vector3(pier_x + 0.5, 4.9, -44.2), Color(0.95, 0.72, 0.18), 0.4, 0.35)
+			_make_box_mesh(env_root, Vector3(0.35, 0.35, 0.35), Vector3(pier_x - 1.5, 5.25, -44.2), Color(1.0, 0.75, 0.18), 0.2, 0.0, Color(1.0, 0.75, 0.18), 1.8)
 		# Stacked colorful corrugated cargo containers on pier (custom Blender prop with procedural fallback!)
 		var c1_ok := _spawn_custom_prop(env_root, "shipping_container", Vector3(pier_x + 1.4, -0.18, -42.6), 0.0, {
 			"Mat_PropBase": _cached_env_mat(container_cols[pier_idx % 3], 0.56, 0.22),
@@ -451,6 +470,29 @@ func _build_city_environment() -> void:
 		if not (c1_ok and c2_ok):
 			_make_box_mesh(env_root, Vector3(1.4, 1.1, 2.8), Vector3(pier_x + 1.4, 0.4, -42.6), container_cols[pier_idx % 3], 0.6, 0.2)
 			_make_box_mesh(env_root, Vector3(1.4, 1.1, 2.8), Vector3(pier_x + 1.4, 1.52, -42.8), container_cols[(pier_idx + 1) % 3], 0.6, 0.2)
+	if any_custom_crane and not _lamp_mats.has(crane_beacon):
+		_lamp_mats.append(crane_beacon)
+
+	# Harbor Waterfront Apron Terminal Activity (strictly clear of Harbor plots z>=-32.4, label z=-36.2 & road x=-23.25±1.9!)
+	var stacker_mats: Dictionary = {
+		"Mat_PropDark": _cached_env_mat(Color(0.11, 0.13, 0.17), 0.72, 0.24),
+		"Mat_PropBase": _cached_env_mat(Color(0.22, 0.26, 0.34), 0.48, 0.34),
+		"Mat_PropAccent": _cached_env_mat(Color(0.94, 0.64, 0.16), 0.40, 0.35),
+		"Mat_PropGlass": _cached_env_mat(Color(0.14, 0.34, 0.52), 0.16, 0.55, Color(0.14, 0.42, 0.62), 0.35),
+		"Mat_PropNeon": crane_beacon,
+	}
+	_spawn_custom_prop(env_root, "container_stacker", Vector3(-28.4, 0.0, -37.9), 68.0, stacker_mats)
+	_spawn_custom_prop(env_root, "container_stacker", Vector3(-9.6, 0.0, -38.1), -72.0, stacker_mats)
+	# Reuse existing shipping container prop cleanly along northern Harbor seawall apron
+	_spawn_custom_prop(env_root, "shipping_container", Vector3(-39.6, 0.0, -38.1), 90.0, {
+		"Mat_PropBase": _cached_env_mat(container_cols[1], 0.56, 0.22), "Mat_PropDark": cont_dark
+	})
+	_spawn_custom_prop(env_root, "shipping_container", Vector3(-39.6, 1.14, -38.1), 86.0, {
+		"Mat_PropBase": _cached_env_mat(container_cols[0], 0.56, 0.22), "Mat_PropDark": cont_dark
+	})
+	_spawn_custom_prop(env_root, "shipping_container", Vector3(-16.4, 0.0, -38.2), 90.0, {
+		"Mat_PropBase": _cached_env_mat(container_cols[2], 0.56, 0.22), "Mat_PropDark": cont_dark
+	})
 
 	# District-Specific Landmarks & Street Ambience (Distinct Identity Across All 4 Quadrants!)
 	_build_district_decorations(env_root)
@@ -479,13 +521,23 @@ func _build_district_decorations(parent: Node3D) -> void:
 			_make_box_mesh(parent, Vector3(0.74, 0.08, 2.04), Vector3(-4.6, 0.44, bz), Color(0.0, 0.90, 1.0), 0.2, 0.0, Color(0.0, 0.90, 1.0), 1.3)
 	_spawn_district_pylon(parent, Vector3(-43.8, 0.0, 36.2), Color(0.0, 0.92, 1.0))
 
-	# 2. Harbor Industrial (NW): Heavy amber floodlight masts & industrial corner gateway pylon
+	# 2. Harbor Industrial (NW): Automated freight floodlight & cargo telemetry towers + corner pylon
+	var harbor_flood_neon := _cached_env_mat(Color(1.0, 0.74, 0.20), 0.2, 0.0, Color(1.0, 0.74, 0.20), 2.1)
+	if not _lamp_mats.has(harbor_flood_neon):
+		_lamp_mats.append(harbor_flood_neon)
+	var harbor_equip_mats: Dictionary = {
+		"Mat_PropDark": _cached_env_mat(Color(0.14, 0.16, 0.20), 0.65, 0.34),
+		"Mat_PropBase": _cached_env_mat(Color(0.24, 0.26, 0.30), 0.50, 0.40),
+		"Mat_PropAccent": _cached_env_mat(Color(0.88, 0.66, 0.18), 0.42, 0.36),
+		"Mat_PropNeon": harbor_flood_neon,
+	}
 	for hz in [-12.5, -29.0]:
-		_make_box_mesh(parent, Vector3(0.28, 4.2, 0.28), Vector3(-43.8, 2.1, hz), Color(0.24, 0.24, 0.28), 0.5, 0.4)
-		var flood := _make_box_mesh(parent, Vector3(0.85, 0.32, 0.5), Vector3(-43.5, 4.25, hz), Color(1.0, 0.74, 0.20), 0.2, 0.0, Color(1.0, 0.74, 0.20), 2.1)
-		var fmat := flood.material_override as StandardMaterial3D
-		if fmat != null and not _lamp_mats.has(fmat):
-			_lamp_mats.append(fmat)
+		if not _spawn_custom_prop(parent, "harbor_loading_equipment", Vector3(-43.8, 0.0, hz), 0.0, harbor_equip_mats):
+			_make_box_mesh(parent, Vector3(0.28, 4.2, 0.28), Vector3(-43.8, 2.1, hz), Color(0.24, 0.24, 0.28), 0.5, 0.4)
+			var flood := _make_box_mesh(parent, Vector3(0.85, 0.32, 0.5), Vector3(-43.5, 4.25, hz), Color(1.0, 0.74, 0.20), 0.2, 0.0, Color(1.0, 0.74, 0.20), 2.1)
+			var fmat := flood.material_override as StandardMaterial3D
+			if fmat != null and not _lamp_mats.has(fmat):
+				_lamp_mats.append(fmat)
 	_spawn_district_pylon(parent, Vector3(-43.8, 0.0, -36.2), Color(0.98, 0.76, 0.20))
 
 	# 3. Midtown Plaza (SE): Vibrant magenta-lit holo-billboard kiosks & gateway pylon
@@ -574,8 +626,96 @@ func _add_district_marker(parent: Node3D, text: String, pos: Vector3, col: Color
 
 
 func _build_distant_skyline(parent: Node3D) -> void:
+	custom_skyline_batches = 0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 42077
+
+	# Stage 4 MultiMesh-Batched District Skyline Silhouettes (~12 draw calls total vs 88 procedural boxes!)
+	# Strictly non-interactive visual backdrop with zero physics bodies and subtle O(1) day/night emissives.
+	if AssetRegistry.has_all_skyline_assets():
+		var quadrant_specs: Array[Dictionary] = [
+			# NE behind Apex Tech Spire: Tallest corporate supertall skyline (electric cyan-blue)
+			{
+				"id": "apex_spire", "node": "SkylineApexMM", "count": 14,
+				"ang_min": -1.50, "ang_max": -0.06, "dist_min": 68.0, "dist_max": 94.0,
+				"w_min": 5.8, "w_max": 8.6, "h_min": 8.4, "h_max": 14.2,
+				"dark": Color(0.055, 0.085, 0.155), "glass": Color(0.14, 0.42, 0.72), "neon": Color(0.24, 0.76, 1.0),
+			},
+			# SE behind Midtown Plaza: Dynamic sloped nightlife/commercial towers (vibrant magenta-violet)
+			{
+				"id": "midtown_tower", "node": "SkylineMidtownMM", "count": 12,
+				"ang_min": 0.06, "ang_max": 1.50, "dist_min": 68.0, "dist_max": 94.0,
+				"w_min": 5.4, "w_max": 8.0, "h_min": 7.2, "h_max": 12.0,
+				"dark": Color(0.075, 0.065, 0.145), "glass": Color(0.42, 0.22, 0.56), "neon": Color(0.95, 0.30, 0.85),
+			},
+			# SW behind Neon Quarter: Stepped metropolitan residential blocks (warm glow + cyan collars)
+			{
+				"id": "residential_block", "node": "SkylineResidentialMM", "count": 12,
+				"ang_min": 1.62, "ang_max": 3.06, "dist_min": 68.0, "dist_max": 94.0,
+				"w_min": 5.2, "w_max": 7.8, "h_min": 6.6, "h_max": 11.2,
+				"dark": Color(0.060, 0.090, 0.140), "glass": Color(0.68, 0.58, 0.38), "neon": Color(0.08, 0.86, 0.96),
+			},
+			# NW behind Harbor Industrial: Low-profile maritime industrial refineries & stacks (wide shipping channel!)
+			{
+				"id": "industrial_complex", "node": "SkylineIndustrialMM", "count": 10,
+				"ang_min": -3.06, "ang_max": -1.62, "dist_min": 72.0, "dist_max": 96.0,
+				"w_min": 6.2, "w_max": 9.2, "h_min": 5.6, "h_max": 9.6,
+				"dark": Color(0.075, 0.080, 0.115), "glass": Color(0.55, 0.42, 0.18), "neon": Color(0.98, 0.74, 0.20),
+			},
+		]
+		for spec in quadrant_specs:
+			var sky_mesh: Mesh = AssetRegistry.get_skyline_mesh(str(spec["id"]))
+			if sky_mesh == null:
+				continue
+			var count: int = int(spec["count"])
+			var dark_m := _cached_env_mat(spec["dark"], 0.78, 0.18)
+			var glass_col: Color = spec["glass"]
+			var neon_col: Color = spec["neon"]
+			var glass_m := StandardMaterial3D.new()
+			glass_m.albedo_color = glass_col
+			glass_m.roughness = 0.32
+			glass_m.metallic = 0.35
+			glass_m.emission_enabled = true
+			glass_m.emission = glass_col
+			glass_m.emission_energy_multiplier = 0.55
+			var neon_m := StandardMaterial3D.new()
+			neon_m.albedo_color = neon_col
+			neon_m.roughness = 0.22
+			neon_m.emission_enabled = true
+			neon_m.emission = neon_col
+			neon_m.emission_energy_multiplier = 1.15
+			_skyline_glow_mats.append(glass_m)
+			_skyline_glow_mats.append(neon_m)
+
+			var mmi := MultiMeshInstance3D.new()
+			mmi.name = str(spec["node"])
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.instance_count = count
+			mm.mesh = _prepare_prop_mesh(sky_mesh, {
+				"Mat_PropDark": dark_m,
+				"Mat_PropGlass": glass_m,
+				"Mat_PropNeon": neon_m,
+			})
+			for i in range(count):
+				var frac: float = (float(i) + 0.5) / float(count)
+				var angle: float = lerpf(float(spec["ang_min"]), float(spec["ang_max"]), frac) + rng.randf_range(-0.045, 0.045)
+				var dist: float = rng.randf_range(float(spec["dist_min"]), float(spec["dist_max"]))
+				var sx: float = rng.randf_range(float(spec["w_min"]), float(spec["w_max"]))
+				var sy: float = rng.randf_range(float(spec["h_min"]), float(spec["h_max"]))
+				# Gently peak skyline height near center of each district backdrop for natural metropolitan silhouette!
+				var crest: float = 1.0 + 0.22 * sin(frac * PI)
+				var pos := Vector3(cos(angle) * dist, -1.65, sin(angle) * dist)
+				var rot := Basis(Vector3.UP, -angle + rng.randf_range(-0.25, 0.25)).scaled(Vector3(sx, sy * crest, sx))
+				mm.set_instance_transform(i, Transform3D(rot, pos))
+			mmi.multimesh = mm
+			parent.add_child(mmi)
+			custom_skyline_batches += 1
+		if custom_skyline_batches == 4:
+			return
+
+	# Mandatory Procedural Fallback (Phase 11/12 backdrop)
 	var colors: Array[Color] = [
 		Color(0.0, 0.85, 0.98),
 		Color(0.95, 0.30, 0.85),

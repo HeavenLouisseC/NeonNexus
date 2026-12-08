@@ -14,7 +14,11 @@ Start as a small entrepreneur with `$18,000` and a single downtown parcel in **N
   - **Harbor Industrial**: +20% Industrial output & revenue
   - **Midtown Plaza**: +20% Food & Entertainment demand
   - **Apex Tech Spire**: +25% Technology & Financial yield
-- **Blender-to-Godot 3D Asset Pipeline (`assets/3d/` + `AssetRegistry`)**: 21 custom **Futuristic Low-Poly Neo-Urbanism** `.glb` models authored in **Blender 5.2.3 LTS** — 7 signature 5-tier modular buildings (Retail, Hospitality Bistro, Industrial Factory, Entertainment Venue, Technology HQ, Financial Bank, Corporate HQ), 4 MultiMesh road vehicle classes (Cyber Sedan, Executive SUV, Metro Transit Shuttle, Industrial Delivery Van), stylized modular pedestrians (+ 24-frame animated citizen reference), and 8 environment/district props including batched streetlamps, hex tree planters, district pylons, and the Central Nexus Monument.
+- **Blender-to-Godot 3D Asset Pipeline (`assets/3d/` + `AssetRegistry`)**: **31 custom Futuristic Low-Poly Neo-Urbanism `.glb` models** authored in **Blender 5.2.3 LTS** (zero bitmap textures):
+  - **All 10 Building Categories (23 / 23 Businesses)**: Retail, Hospitality Bistro, Industrial Factory, Logistics Warehouse, Hydroponic Farm, Entertainment Venue, Technology HQ, Financial Bank, Corporate HQ, and Residential — each with 5 modular upgrade tiers.
+  - **4 MultiMesh Road Vehicle Classes**: Cyber Sedan, Executive SUV, Metro Transit Shuttle, and Industrial Delivery Van.
+  - **Stylized Pedestrians**: MultiMesh modular commuter kit (`+0` extra draw calls) plus a 24-frame looping `WalkCycle` reference character.
+  - **11 Environment & District Props + 4 Batched Distant Skyline Archetypes**: Batched streetlamps & hex tree planters, Harbor Ship-to-Shore gantry cranes, container reach-stackers, freight floodlight towers, corrugated shipping containers, benches, holo-kiosks, transit shelters, district pylons, the animated Central Nexus Monument, and 4 district-themed distant bay skyline silhouettes.
 - **Mandatory Procedural Fallbacks**: `AssetRegistry` (`scripts/core/asset_registry.gd`) automatically falls back to Phase 11 procedural geometry if any optional `.glb` asset is missing or disabled, preserving 100% playability and bit-for-bit identical economy simulation.
 - **5-Tier Building Evolution**: Every business transforms visually from Level 1 storefronts through Level 5 Landmark Skyscrapers complete with glowing perimeter neon collars, operational rotors, and rotating holographic halo rings.
 - **Living City Environmental Simulation (`LivingCitySim`)**: Zero-physics MultiMesh-batched urban life: up to 84 stylized walking pedestrians (varied outfits, hip-pivoted stride animation, plaza promenade strolls, and dynamic visits into active businesses), up to 44 custom 4-class road vehicles navigating smoothly around the Central Plaza Roundabout, rising factory smokestack steam puffs, and autonomous warehouse delivery drones.
@@ -68,7 +72,7 @@ Start as a small entrepreneur with `$18,000` and a single downtown parcel in **N
 ```text
 res://
   assets/
-    3d/               # 21 custom Blender-exported .glb assets (buildings, vehicles, characters, environment, districts)
+    3d/               # 31 custom Blender-exported .glb assets (10 buildings, 4 vehicles, 2 characters, 11 props, 4 skyline archetypes)
     audio/            # 8 synthesized procedural WAV SFX
     textures/         # Custom generated game icon
   resources/
@@ -82,13 +86,14 @@ res://
     progression/      # ProgressionManager (research, stages, objectives, events, rivals)
     saving/           # SaveManager (versioned JSON save/load + autosave)
     buildings/        # BusinessDefinition, BuildingMeshBuilder (GLB + procedural fallback), BuildingInstance
-    city/             # CityWorld (48 plots, 4 district themes, lighting, VFX), LivingCitySim (pedestrians, traffic, steam, drones)
+    city/             # CityWorld (48 plots, 4 district themes, Harbor machinery, batched skyline, lighting, VFX), LivingCitySim
     camera/           # CityCamera (isometric smooth rig)
     ui/               # UITheme, GameHUD, InspectorPanel, ManagementPanels, FinanceChart, ToastManager, MainMenu
   tests/
-    qa_verifier.gd    # Deterministic 15-test QA verification suite (incl. GLB integrity & fallback parity)
+    qa_verifier.gd    # Deterministic 19-test QA verification suite (incl. all 23 businesses, Harbor/skyline & fallback parity)
     phase11_visual_runner.tscn # Phase 11 automated visual capture & density benchmark runner
     phase12_visual_runner.tscn # Phase 12 full-city visual QA & benchmark runner
+    phase13_visual_runner.tscn # Phase 13 portable visual QA & benchmark runner
   tools/
     blender/          # Master Blender source (neon_nexus_master_assets.blend, Godot-ignored via .gdignore)
 ```

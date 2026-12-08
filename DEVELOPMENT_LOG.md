@@ -155,4 +155,42 @@
   - **Inspector Right-Edge Bounds**: `pos_x=1258.0, width=330.0, right=1588.0 / 1600.0 (within_bounds=true)`.
 - **Visual Captures Inspected (8 × 1600x900)**: Main Menu skyline, Neon Quarter Retail/Bistro, Harbor Industrial Factories/Piers, Midtown Plaza Dusk Entertainment/Hotel, Apex Tech Spire Corporate HQ/Bank/Tech HQ, Central Plaza Roundabout Traffic & Pedestrians close-up, Full City Daytime, and Full City Nighttime.
 
+---
+
+## Phase 13 — Complete City Architecture & Environmental Expansion (Completed)
+- **Date**: 2026-12-08
+- **Branch**: `feat/phase-13-city-expansion` (branched cleanly from Phase 12 commit `c0b7554`; `main` and `feat/phase-12-blender-asset-pipeline` preserved untouched).
+- **Dual-MCP Status**:
+  - **Blender MCP (`blender`)**: Live on `127.0.0.1:9876` (**Blender 5.2.3 LTS**, native addon v2.3). Used `get_addon_status`, `get_scene_info`, `execute_blender_code`, and `look` for all 10 new `.glb` assets and updated `tools/blender/neon_nexus_master_assets.blend` (`408.9 KB`).
+  - **Godot MCP Toolkit (`godot-mcp-toolkit`)**: Confirmed `PID 24676` editor plugin listening on `127.0.0.1:6551` while `.mcp.json` targets `127.0.0.1:6550` (`CONNECT_FAILED`). Preserved `.mcp.json` and `PID 24676` untouched per policy; executed all `.glb` imports (`31/31`, `0` errors), QA tests, benchmarks, and 1600×900 captures via local **Godot 4.7.2-stable CLI**.
+
+### Assets Authored & Integrated (10 New `.glb`s -> 31 Total, 0 Bitmap Textures)
+1. **Completed Building Library (`assets/3d/buildings/`, 10/10 Categories, 23/23 Businesses)**:
+   - `bldg_warehouse.glb` (`2,548` tris, `5` mats): 3 roll-up loading bays, dock overhang, Lv1/Lv2 rooftop drone pads, Lv3 robotic sorting tower + animated `Tier3_ActivityRotor` scanner, Lv4 elevated twin overhead gantry arches, Lv5 catwalk + logistics command spire.
+   - `bldg_industrial_farm.glb` (`2,576` tris, `6` mats): Ribbed opaque reflective glass greenhouses (zero real-time alpha transparency), stepped emerald foliage grow shelves, nutrient reservoir silo, and Lv5 faceted botanical bio-dome.
+   - `bldg_residential.glb` (`1,736` tris, `7` mats): Staggered asymmetrical eco-apartments, recessed warm balconies, lush greenery planters, vertical stair-core glazing, and Lv5 sky-garden penthouse pavilion.
+2. **Harbor & Industrial Environment Expansion (`assets/3d/environment/`)**:
+   - `prop_harbor_crane.glb` (`1,036` tris, `5` mats): A-frame Ship-to-Shore gantry cranes with water-reaching booms, glass operator cabs, suspended spreaders, and night-scaled beacons on both northern piers.
+   - `prop_container_stacker.glb` (`444` tris, `5` mats): Heavy harbor reach-stackers parked parallel along the northern waterfront apron.
+   - `prop_harbor_loading_equipment.glb` (`280` tris, `4` mats): Braced western Harbor floodlight & freight telemetry towers replacing boxy procedural masts.
+   - Reused `prop_shipping_container.glb` with color/rotation variation for 3 additional northern waterfront container placements.
+3. **MultiMesh-Batched Distant Skyline (`assets/3d/districts/`, 4 Non-Interactive Archetypes)**:
+   - `skyline_apex_spire.glb` (`140` tris), `skyline_midtown_tower.glb` (`120` tris), `skyline_residential_block.glb` (`132` tris), `skyline_industrial_complex.glb` (`156` tris) — exact `3` semantic materials each (`Mat_PropDark`, `Mat_PropGlass`, `Mat_PropNeon`).
+   - Replaced 88 individual procedural horizon boxes in `CityWorld._build_distant_skyline` with **4 `MultiMeshInstance3D` batches** (`48` district-matched silhouettes around the bay with subtle O(1) day/night emissive scaling and `0` physics bodies), preserving full procedural fallback.
+
+### Defects Caught & Fixed During QA
+1. **Skyline Material Slot Hygiene (Stage 4)**: `nn.neon_collar` defaulted to `Mat_Neon` on `skyline_apex_spire` and `skyline_residential_block`; standardized both to `Mat_PropNeon` so all 4 skyline archetypes use exact 3-material `Mat_Prop*` slots.
+2. **Warehouse Lv4 Height Progression (Test 16 Failure)**: Tier 4 gantry crossbeams (`7.54 m`) initially sat below Tier 3's `8.17 m` radar mast; raised Tier 4 overhead gantries to `8.85 m` and seated Tier 5 atop `8.84 -> 12.69 m`, bringing QA to **19 / 19 PASS**.
+3. **Harbor Apron Clearance & Bay Shipping Channel (Visual QA)**: Repositioned apron reach-stackers parallel to the seawall (`(-28.4, -37.9)` and `(-9.6, -38.1)`) away from perimeter trees and seawall trim, and widened distant skyline bay channel clearance (`dist_min = 68–72 m`) so Harbor piers have wide open water while the Apex skyline frames prominently at dusk.
+
+### Phase 13 Verification & Performance Benchmarks (Intel Iris Xe, GL Compatibility, 1600×900)
+- **Automated QA (`tests/qa_verifier.gd` via portable `tests/phase13_visual_runner.tscn`)**: **`19 / 19` PASS** (`0` failures, `0` skipped, `EXIT=0`), covering all 23 businesses, Harbor bounds, skyline non-interactivity, day/night emission, and bit-for-bit fallback economy parity.
+- **Steady-State Living City Benchmarks (16 Multi-Tier All-Blender Buildings, 27 Custom Props, 4 Skyline Batches)**:
+  - **Default Gameplay Camera (`zoom = 42 m`)**: Low `45.0 FPS` (`760` draw calls, `102.8 MB`), Medium **`58.0 FPS`** (`760` draw calls, `75,688` tris, **`101.6 MB` RAM**), High **`57.0 FPS`** (`771` draw calls, `76,238` tris, **`102.4 MB` RAM**).
+  - **Zoomed-In District View (`zoom = 34 m`)**: Medium **`59.0 FPS`** (`476` draw calls, `57,980` tris, `101.7 MB`), High **`59.0 FPS`** (`473` draw calls, `57,536` tris, `101.2 MB`).
+  - **Full-Island Wide Panorama (`zoom = 58 m`)**: Low `55.0 FPS`, Medium `55.0 FPS` (`901` draw calls, `101.7 MB`), High `58.0 FPS` (`931` draw calls, `102.5 MB`).
+  - **24-Building Heavy Stress Load**: **`228.8 MB` static RAM** (`0` import or runtime errors).
+- **Visual QA Captures Inspected (8 × 1600×900)**: Warehouse Lv1–5 + Ghost, Industrial Farm Lv1–5 + Ghost, Residential Lv1–5 + Ghost, Harbor Crane & Terminal close-up, Full Harbor District, Apex Tech Spire & Distant Skyline Dusk, Full City Daytime, Full City Nighttime.
+
+
 

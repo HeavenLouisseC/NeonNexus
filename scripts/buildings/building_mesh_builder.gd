@@ -298,9 +298,12 @@ static func _process_custom_subtree(node: Node, level: int, mat_map: Dictionary,
 		if child is MeshInstance3D:
 			var mi := child as MeshInstance3D
 			var casts: bool = (
-				mi.name.begins_with("Tier1_")
-				or mi.name.begins_with("Tier2_")
-				or mi.name.begins_with("Tier3_")
+				not mi.name.contains("ActivityRotor")
+				and (
+					mi.name.begins_with("Tier1_")
+					or mi.name.begins_with("Tier2_")
+					or mi.name.begins_with("Tier3_")
+				)
 			)
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casts else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			_remap_semantic_materials(mi, mat_map)

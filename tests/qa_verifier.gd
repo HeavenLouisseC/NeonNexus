@@ -27,6 +27,10 @@ static func run_all() -> Dictionary:
 		_test_phase12_blender_assets_integrity,
 		_test_phase12_procedural_fallback_parity,
 		_test_phase12_custom_emission_and_ghost,
+		_test_phase13_complete_building_library,
+		_test_phase13_harbor_and_skyline_assets,
+		_test_phase13_procedural_fallback_parity,
+		_test_phase13_emission_and_skyline_noninteractive,
 	]
 
 	for fn in tests:
@@ -521,12 +525,12 @@ static func _test_phase12_blender_assets_integrity() -> Dictionary:
 		if AssetRegistry.get_prop_scene(str(pid)) != null:
 			prop_ok += 1
 
-	var ok: bool = (bld_ok == 7 and rising_ok == 7 and veh_ok and ped_ok and prop_ok == 8)
+	var ok: bool = (bld_ok == 7 and rising_ok == 7 and veh_ok and ped_ok and prop_ok >= 8)
 	return {
-		"name": "Phase 12 Blender GLB Asset Integrity (21 Assets)",
+		"name": "Phase 12 Blender GLB Asset Integrity (Baseline Assets)",
 		"ok": ok,
-		"detail": "buildings=%d/7 rising=%d/7 vehicles=%s peds=%s props=%d/8" % [
-			bld_ok, rising_ok, str(veh_ok), str(ped_ok), prop_ok
+		"detail": "buildings=%d/7 rising=%d/7 vehicles=%s peds=%s props=%d/%d" % [
+			bld_ok, rising_ok, str(veh_ok), str(ped_ok), prop_ok, AssetRegistry.PROP_ASSETS.size()
 		],
 	}
 
@@ -600,4 +604,183 @@ static func _test_phase12_custom_emission_and_ghost() -> Dictionary:
 		"name": "Phase 12 Custom GLB Night Emission & Ghost Preview",
 		"ok": ok,
 		"detail": "src=%s emit=%.2f->%.2f ghost=%s" % [src, day_e, night_e, str(ghost_ok)],
+	}
+
+
+static func _compute_min_y_recursive(node: Node, parent_xform: Transform3D) -> float:
+	var xform: Transform3D = parent_xform
+	if node is Node3D and node.name != "CustomModelRoot":
+		xform = parent_xform * (node as Node3D).transform
+	var min_y: float = 1e9
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null and mi.visible:
+			var aabb: AABB = mi.mesh.get_aabb()
+			for i in range(8):
+				var corner: Vector3 = xform * aabb.get_endpoint(i)
+				if corner.y < min_y:
+					min_y = corner.y
+	for ch in node.get_children():
+		var cy: float = _compute_min_y_recursive(ch, xform)
+		if cy < min_y:
+			min_y = cy
+	return min_y
+
+
+static func _test_phase13_complete_building_library() -> Dictionary:
+	AssetRegistry.force_procedural_fallback = false
+	var new_ids: Array[String] = ["warehouse", "farm", "residential_tower"]
+	var new_ok: int = 0
+	var grounded_ok: int = 0
+	var ghost_ok: int = 0
+
+	for bid in new_ids:
+		var def := BusinessCatalog.get_definition(bid)
+		var prev_h: float = 0.0
+		var tiers_ok: bool = true
+		var is_grounded: bool = true
+		for lv in range(1, 6):
+			var holder := Node3D.new()
+			var h: float = BuildingMeshBuilder.build_building(holder, def, lv)
+			if str(holder.get_meta("asset_source", "")) != "blender_glb":
+				tiers_ok = false
+			if h <= prev_h:
+				tiers_ok = false
+			var min_y: float = _compute_min_y_recursive(holder, Transform3D.IDENTITY)
+			if min_y < -0.05 or min_y > 0.08:
+				is_grounded = false
+			prev_h = h
+			holder.free()
+		if tiers_ok:
+			new_ok += 1
+		if is_grounded:
+			grounded_ok += 1
+		var g := BuildingMeshBuilder.build_preview_ghost(def)
+		if g != null and g.get_child_count() > 0:
+			ghost_ok += 1
+		if g != null:
+			g.free()
+
+	# Verify ALL 23 businesses in BusinessCatalog now resolve cleanly to custom Blender GLBs!
+	var all_23_glb: int = 0
+	var all_defs: Array[BusinessDefinition] = BusinessCatalog.get_all_definitions()
+	for def in all_defs:
+		var holder := Node3D.new()
+		var h: float = BuildingMeshBuilder.build_building(holder, def, 1)
+		if str(holder.get_meta("asset_source", "")) == "blender_glb" and h > 1.5:
+			all_23_glb += 1
+		holder.free()
+
+	var ok: bool = (new_ok == 3 and grounded_ok == 3 and ghost_ok == 3 and all_23_glb == all_defs.size())
+	return {
+		"name": "Phase 13 Complete 10-Category Building Library (All 23 Businesses)",
+		"ok": ok,
+		"detail": "new3=%d/3 grounded=%d/3 ghosts=%d/3 all_businesses=%d/%d" % [
+			new_ok, grounded_ok, ghost_ok, all_23_glb, all_defs.size()
+		],
+	}
+
+
+static func _test_phase13_harbor_and_skyline_assets() -> Dictionary:
+	AssetRegistry.force_procedural_fallback = false
+	var harbor_ids: Array[String] = ["harbor_crane", "container_stacker", "harbor_loading_equipment"]
+	var harbor_ok: int = 0
+	for pid in harbor_ids:
+		var m: Mesh = AssetRegistry.get_prop_mesh(pid)
+		if m != null:
+			var aabb: AABB = m.get_aabb()
+			if aabb.size.length() > 1.0 and aabb.position.y >= -0.06 and aabb.position.y <= 0.08 and m.get_surface_count() >= 2:
+				harbor_ok += 1
+
+	var sky_ok: int = 0
+	for sid in AssetRegistry.SKYLINE_ASSETS:
+		var sm: Mesh = AssetRegistry.get_skyline_mesh(str(sid))
+		if sm != null:
+			var aabb: AABB = sm.get_aabb()
+			if aabb.size.y > 1.0 and aabb.position.y >= -0.05 and sm.get_surface_count() == 3:
+				sky_ok += 1
+
+	var ok: bool = (harbor_ok == 3 and sky_ok == 4 and AssetRegistry.has_all_skyline_assets())
+	return {
+		"name": "Phase 13 Harbor Equipment & Distant Skyline GLB Bounds",
+		"ok": ok,
+		"detail": "harbor_props=%d/3 skyline_archetypes=%d/4" % [harbor_ok, sky_ok],
+	}
+
+
+static func _test_phase13_procedural_fallback_parity() -> Dictionary:
+	GameState.new_game(true)
+	GameState.current_stage = 4
+	GameState.add_cash(200_000.0, false)
+	GameState.unlock_district("harbor_industrial")
+	GameState.purchase_plot("harbor_industrial_0_0")
+	GameState.purchase_plot("harbor_industrial_1_0")
+	GameState.construct_building("harbor_industrial_0_0", "warehouse")
+	GameState.construct_building("harbor_industrial_1_0", "farm")
+	GameState.construct_building("neon_quarter_0_0", "residential_tower")
+	for pid in ["harbor_industrial_0_0", "harbor_industrial_1_0", "neon_quarter_0_0"]:
+		GameState.quick_hire_for_plot(pid)
+
+	var snap_custom: Dictionary = EconomyManager.recalculate_snapshot()
+
+	AssetRegistry.force_procedural_fallback = true
+	var fb_blds_ok: int = 0
+	for bid in ["warehouse", "farm", "residential_tower"]:
+		var holder := Node3D.new()
+		var h: float = BuildingMeshBuilder.build_building(holder, BusinessCatalog.get_definition(bid), 3)
+		if str(holder.get_meta("asset_source", "")) == "procedural_fallback" and h > 2.5:
+			fb_blds_ok += 1
+		holder.free()
+
+	var crane_fb_null: bool = (AssetRegistry.get_prop_mesh("harbor_crane") == null)
+	var sky_fb_false: bool = (not AssetRegistry.has_all_skyline_assets())
+	var snap_fb: Dictionary = EconomyManager.recalculate_snapshot()
+	AssetRegistry.force_procedural_fallback = false
+
+	var rev_match: bool = is_equal_approx(float(snap_custom["revenue"]), float(snap_fb["revenue"]))
+	var prof_match: bool = is_equal_approx(float(snap_custom["net_profit"]), float(snap_fb["net_profit"]))
+	var ok: bool = (fb_blds_ok == 3 and crane_fb_null and sky_fb_false and rev_match and prof_match)
+	return {
+		"name": "Phase 13 Procedural Fallback Parity (Buildings, Harbor & Skyline)",
+		"ok": ok,
+		"detail": "fb_blds=%d/3 crane_fb=%s sky_fb=%s rev_match=%s profit_match=%s" % [
+			fb_blds_ok, str(crane_fb_null), str(sky_fb_false), str(rev_match), str(prof_match)
+		],
+	}
+
+
+static func _test_phase13_emission_and_skyline_noninteractive() -> Dictionary:
+	AssetRegistry.force_procedural_fallback = false
+	var h_res := Node3D.new()
+	BuildingMeshBuilder.build_building(h_res, BusinessCatalog.get_definition("residential_tower"), 4)
+	var h_farm := Node3D.new()
+	BuildingMeshBuilder.build_building(h_farm, BusinessCatalog.get_definition("farm"), 4)
+	BuildingMeshBuilder.set_night_factor(0.0)
+	var day_e: float = BuildingMeshBuilder._window_mats[0].emission_energy_multiplier if not BuildingMeshBuilder._window_mats.is_empty() else 0.0
+	BuildingMeshBuilder.set_night_factor(1.0)
+	var night_e: float = BuildingMeshBuilder._window_mats[0].emission_energy_multiplier if not BuildingMeshBuilder._window_mats.is_empty() else 0.0
+	h_res.free()
+	h_farm.free()
+
+	# Build a lightweight CityWorld skyline fragment and verify 4 MultiMesh batches with ZERO physics colliders!
+	var cw := CityWorld.new()
+	var env_root := Node3D.new()
+	cw._build_distant_skyline(env_root)
+	var batches: int = cw.custom_skyline_batches
+	var physics_count: int = 0
+	var stack: Array[Node] = [env_root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is CollisionObject3D or n is CollisionShape3D:
+			physics_count += 1
+		for ch in n.get_children():
+			stack.append(ch)
+	env_root.free()
+	cw.free()
+
+	var ok: bool = (night_e > day_e * 2.5 and batches == 4 and physics_count == 0)
+	return {
+		"name": "Phase 13 Day/Night Emission & Non-Interactive Batched Skyline",
+		"ok": ok,
+		"detail": "emit=%.2f->%.2f skyline_batches=%d/4 physics_bodies=%d" % [day_e, night_e, batches, physics_count],
 	}

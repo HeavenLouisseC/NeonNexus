@@ -14,6 +14,8 @@ const BUILDING_ASSETS: Dictionary = {
 	"food": "res://assets/3d/buildings/bldg_hospitality_bistro.glb",
 	"hotel": "res://assets/3d/buildings/bldg_hospitality_bistro.glb",
 	"industrial": "res://assets/3d/buildings/bldg_industrial_factory.glb",
+	"industrial_farm": "res://assets/3d/buildings/bldg_industrial_farm.glb",
+	"warehouse": "res://assets/3d/buildings/bldg_warehouse.glb",
 	"entertainment": "res://assets/3d/buildings/bldg_entertainment_venue.glb",
 	"entertainment_dome": "res://assets/3d/buildings/bldg_entertainment_venue.glb",
 	"tech": "res://assets/3d/buildings/bldg_tech_hq.glb",
@@ -21,6 +23,7 @@ const BUILDING_ASSETS: Dictionary = {
 	"tech_hq": "res://assets/3d/buildings/bldg_tech_hq.glb",
 	"financial": "res://assets/3d/buildings/bldg_financial_bank.glb",
 	"corporate_hq": "res://assets/3d/buildings/bldg_corporate_hq.glb",
+	"residential": "res://assets/3d/buildings/bldg_residential.glb",
 }
 
 const VEHICLE_ASSETS: Array[String] = [
@@ -39,8 +42,18 @@ const PROP_ASSETS: Dictionary = {
 	"shipping_container": "res://assets/3d/environment/prop_shipping_container.glb",
 	"holo_kiosk": "res://assets/3d/environment/prop_holo_kiosk.glb",
 	"transit_shelter": "res://assets/3d/environment/prop_transit_shelter.glb",
+	"harbor_crane": "res://assets/3d/environment/prop_harbor_crane.glb",
+	"container_stacker": "res://assets/3d/environment/prop_container_stacker.glb",
+	"harbor_loading_equipment": "res://assets/3d/environment/prop_harbor_loading_equipment.glb",
 	"district_pylon": "res://assets/3d/districts/prop_district_pylon.glb",
 	"nexus_monument": "res://assets/3d/districts/prop_nexus_monument.glb",
+}
+
+const SKYLINE_ASSETS: Dictionary = {
+	"apex_spire": "res://assets/3d/districts/skyline_apex_spire.glb",
+	"midtown_tower": "res://assets/3d/districts/skyline_midtown_tower.glb",
+	"residential_block": "res://assets/3d/districts/skyline_residential_block.glb",
+	"industrial_complex": "res://assets/3d/districts/skyline_industrial_complex.glb",
 }
 
 static var _scene_cache: Dictionary = {}
@@ -114,6 +127,24 @@ static func get_prop_mesh(prop_id: String) -> Mesh:
 	for k in meshes:
 		return meshes[k] as Mesh
 	return null
+
+
+static func get_skyline_mesh(sky_id: String) -> Mesh:
+	if not SKYLINE_ASSETS.has(sky_id):
+		return null
+	var meshes: Dictionary = get_named_meshes(str(SKYLINE_ASSETS[sky_id]))
+	if meshes.is_empty():
+		return null
+	for k in meshes:
+		return meshes[k] as Mesh
+	return null
+
+
+static func has_all_skyline_assets() -> bool:
+	for k in SKYLINE_ASSETS:
+		if get_skyline_mesh(str(k)) == null:
+			return false
+	return true
 
 
 static func get_named_meshes(path: String) -> Dictionary:

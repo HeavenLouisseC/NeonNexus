@@ -4,7 +4,7 @@
 - **Engine**: Godot 4.7.2-stable (`gl_compatibility`, Jolt Physics) + Blender 5.2.3 LTS (`.glb` pipeline)
 - **MCP Integration**: Blender MCP (`127.0.0.1:9876`, native addon v2.3) + Godot MCP Toolkit (`godot_mcp_toolkit` + `@npgamedev/godot-mcp-server`)
 - **Viewport**: 1600x900 (`canvas_items`, `expand`)
-- **Current Branch**: `feat/phase-12-blender-asset-pipeline`
+- **Current Branch**: `feat/phase-13-city-expansion`
 
 ---
 
@@ -37,3 +37,8 @@
     - *Priority D — 8 Environment & District Props*: `prop_streetlamp` (batched MultiMesh), `prop_tree_planter` (batched MultiMesh), `prop_bench`, `prop_shipping_container`, `prop_holo_kiosk`, `prop_transit_shelter`, `prop_district_pylon`, and animated `prop_nexus_monument`.
   - **Mandatory Procedural Fallbacks (`AssetRegistry`)**: Fault-tolerant asset resolver (`scripts/core/asset_registry.gd`) guarantees 100% seamless fallback to Phase 11 procedural visuals if any `.glb` is missing or `force_procedural_fallback` is enabled, with verified bit-for-bit economy parity.
   - **Benchmarks & QA**: **15 / 15 automated QA tests PASS** (`0` failures), `59.0–60.0 FPS` at Medium & High density (`102.5 MB` static RAM across 16 multi-tier buildings, `226.1 MB` on 24-building stress load on Intel Iris Xe), and 8 rendered 1600x900 visual QA captures inspected.
+- [x] **Phase 13 — Complete City Architecture & Environmental Expansion**:
+  - **100% Custom Building Coverage (10 / 10 Categories, 23 / 23 Businesses)**: Added `bldg_warehouse.glb` (3 loading bays, rooftop drone pads, sorting tower + `Tier3_ActivityRotor`, tall twin gantries), `bldg_industrial_farm.glb` (opaque reflective glass greenhouses, stepped emerald hydroponic trays, botanical bio-dome, zero alpha transparency), and `bldg_residential.glb` (staggered asymmetrical eco-apartments, cantilevered balconies, lush greenery, penthouse sky-garden).
+  - **Harbor Industrial Expansion**: Added `prop_harbor_crane.glb` (Ship-to-Shore gantry cranes on both piers), `prop_container_stacker.glb` (apron reach-stackers), `prop_harbor_loading_equipment.glb` (braced floodlight & freight telemetry towers), and reused `prop_shipping_container.glb` across the waterfront apron.
+  - **MultiMesh-Batched Distant Skyline (`4` Non-Interactive Archetypes)**: Replaced 88 individual procedural horizon boxes with 4 district-themed `MultiMeshInstance3D` batches (`skyline_apex_spire`, `skyline_midtown_tower`, `skyline_residential_block`, `skyline_industrial_complex`, 48 distant silhouettes with subtle O(1) day/night emissive scaling and zero physics bodies).
+  - **Verification & Documentation**: Authored [PHASE_13_ASSET_AUDIT.md](PHASE_13_ASSET_AUDIT.md), [PHASE_13_ASSET_PLAN.md](PHASE_13_ASSET_PLAN.md), and [PHASE_13_ASSET_CATALOG.md](PHASE_13_ASSET_CATALOG.md); expanded `QAVerifier` to **19 / 19 PASS** (`0` failures); verified `31 / 31` clean `.glb` imports, `57.0–59.0 FPS` at Medium & High density (`101.6–102.4 MB` static RAM on Intel Iris Xe), and inspected 8 portable 1600x900 visual QA captures via [phase13_visual_runner.tscn](tests/phase13_visual_runner.tscn).
