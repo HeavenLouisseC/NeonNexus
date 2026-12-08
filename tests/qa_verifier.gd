@@ -21,6 +21,9 @@ static func run_all() -> Dictionary:
 		_test_save_load_no_duplication,
 		_test_unstaffed_loss_and_landmark_cap,
 		_test_tapered_rival_growth,
+		_test_living_city_density_and_activity,
+		_test_procedural_audio_and_settings,
+		_test_day_night_illumination,
 	]
 
 	for fn in tests:
@@ -370,4 +373,112 @@ static func _test_tapered_rival_growth() -> Dictionary:
 		"name": "Tapered 90-Day Rival Valuation Cap",
 		"ok": all_capped and helios_val > 3_200_000.0 and helios_val <= 14_500_000.0,
 		"detail": "helios_day90=%.0f all_within_cap=%s" % [helios_val, str(all_capped)],
+	}
+
+
+static func _test_living_city_density_and_activity() -> Dictionary:
+	GameState.new_game(true)
+	GameState.current_stage = 4
+	GameState.add_cash(500_000.0, false)
+	GameState.unlock_district("harbor_industrial")
+	GameState.purchase_plot("harbor_industrial_0_0")
+	GameState.purchase_plot("harbor_industrial_1_0")
+	GameState.construct_building("neon_quarter_0_0", "convenience_store")
+	GameState.construct_building("harbor_industrial_0_0", "manufacturing_plant")
+	GameState.construct_building("harbor_industrial_1_0", "warehouse")
+
+	var sim := LivingCitySim.new()
+	var prev_dens: int = AudioManager.env_density
+	var prev_vfx: bool = AudioManager.vfx_enabled
+	AudioManager.vfx_enabled = true
+
+	AudioManager.env_density = 0
+	sim.setup(false)
+	var low_s: Dictionary = sim.get_active_stats()
+
+	AudioManager.env_density = 1
+	sim.refresh_from_city_state()
+	var med_s: Dictionary = sim.get_active_stats()
+
+	AudioManager.env_density = 2
+	sim.refresh_from_city_state()
+	var high_s: Dictionary = sim.get_active_stats()
+
+	sim.free()
+	AudioManager.env_density = prev_dens
+	AudioManager.vfx_enabled = prev_vfx
+
+	var ok: bool = (
+		int(low_s["pedestrians"]) < int(med_s["pedestrians"])
+		and int(med_s["pedestrians"]) < int(high_s["pedestrians"])
+		and int(low_s["vehicles"]) < int(med_s["vehicles"])
+		and int(med_s["vehicles"]) < int(high_s["vehicles"])
+		and int(med_s["steam_puffs"]) > 0
+		and int(med_s["drones"]) > 0
+	)
+	return {
+		"name": "Living City Density & Business Activity",
+		"ok": ok,
+		"detail": "peds=%d/%d/%d vehs=%d/%d/%d steam=%d drones=%d" % [
+			int(low_s["pedestrians"]), int(med_s["pedestrians"]), int(high_s["pedestrians"]),
+			int(low_s["vehicles"]), int(med_s["vehicles"]), int(high_s["vehicles"]),
+			int(med_s["steam_puffs"]), int(med_s["drones"])
+		],
+	}
+
+
+static func _test_procedural_audio_and_settings() -> Dictionary:
+	var required_sfx: Array[String] = [
+		"click", "build", "upgrade", "cash", "error", "notify",
+		"research", "achievement", "land_buy", "hire", "district", "menu_transition",
+	]
+	var missing: int = 0
+	for k in required_sfx:
+		if not AudioManager._streams.has(k):
+			missing += 1
+
+	var orig_music: float = AudioManager.music_volume
+	var orig_amb: float = AudioManager.ambient_volume
+	var orig_dens: int = AudioManager.env_density
+	AudioManager.music_volume = 0.65
+	AudioManager.ambient_volume = 0.55
+	AudioManager.env_density = 2
+	AudioManager.save_settings()
+	AudioManager.music_volume = 0.1
+	AudioManager.ambient_volume = 0.1
+	AudioManager.env_density = 0
+	AudioManager.load_settings()
+
+	var ok: bool = (
+		missing == 0
+		and is_equal_approx(AudioManager.music_volume, 0.65)
+		and is_equal_approx(AudioManager.ambient_volume, 0.55)
+		and AudioManager.env_density == 2
+	)
+	# Restore user defaults cleanly
+	AudioManager.music_volume = orig_music
+	AudioManager.ambient_volume = orig_amb
+	AudioManager.env_density = orig_dens
+	AudioManager.save_settings()
+	return {
+		"name": "4-Channel Procedural Audio & Settings Persistence",
+		"ok": ok,
+		"detail": "sfx_count=%d missing=%d music_roundtrip=ok" % [AudioManager._streams.size(), missing],
+	}
+
+
+static func _test_day_night_illumination() -> Dictionary:
+	var dummy := Node3D.new()
+	var def: BusinessDefinition = BusinessCatalog.get_definition("coffee_shop")
+	BuildingMeshBuilder.build_building(dummy, def, 2)
+	BuildingMeshBuilder.set_night_factor(0.0)
+	var day_e: float = BuildingMeshBuilder._window_mats[0].emission_energy_multiplier if not BuildingMeshBuilder._window_mats.is_empty() else 0.0
+	BuildingMeshBuilder.set_night_factor(1.0)
+	var night_e: float = BuildingMeshBuilder._window_mats[0].emission_energy_multiplier if not BuildingMeshBuilder._window_mats.is_empty() else 0.0
+	dummy.free()
+	var ok: bool = (night_e > day_e * 2.5 and day_e > 0.0)
+	return {
+		"name": "Dynamic Day/Night Window Illumination",
+		"ok": ok,
+		"detail": "window_emit day=%.2f -> night=%.2f" % [day_e, night_e],
 	}

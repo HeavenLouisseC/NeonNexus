@@ -141,8 +141,8 @@ func _build_menu_ui() -> void:
 	mpanel.anchor_bottom = 0.5
 	mpanel.offset_left = -250.0
 	mpanel.offset_right = 250.0
-	mpanel.offset_top = -220.0
-	mpanel.offset_bottom = 220.0
+	mpanel.offset_top = -275.0
+	mpanel.offset_bottom = 275.0
 	UITheme.style_panel(mpanel, UITheme.BG_PANEL, UITheme.BORDER_GLOW, 12, 22, 18)
 	_modal_root.add_child(mpanel)
 
@@ -172,13 +172,13 @@ func _build_menu_ui() -> void:
 
 
 func _on_continue_pressed() -> void:
-	AudioManager.play("click")
+	AudioManager.play("menu_transition")
 	if SaveManager.load_game():
 		get_tree().change_scene_to_file("res://scenes/main/game_main.tscn")
 
 
 func _on_new_game_pressed() -> void:
-	AudioManager.play("upgrade")
+	AudioManager.play("menu_transition")
 	GameState.new_game(true)
 	get_tree().change_scene_to_file("res://scenes/main/game_main.tscn")
 
@@ -211,7 +211,36 @@ func _open_settings_modal() -> void:
 	)
 	_modal_body.add_child(dn_chk)
 
-	_modal_body.add_child(UITheme.make_label("Master Audio Volume", 12, UITheme.TEXT_DIM))
+	var vfx_chk := CheckButton.new()
+	vfx_chk.text = "Visual Effects & Animations"
+	vfx_chk.button_pressed = AudioManager.vfx_enabled
+	vfx_chk.toggled.connect(func(v: bool):
+		AudioManager.vfx_enabled = v
+		AudioManager.save_settings()
+	)
+	_modal_body.add_child(vfx_chk)
+
+	_modal_body.add_child(UITheme.make_label("Living City Density", 12, UITheme.CYAN))
+	var dhb := HBoxContainer.new()
+	dhb.add_theme_constant_override("separation", 6)
+	var dlabels: Array[String] = ["Low", "Medium", "High"]
+	for di in range(3):
+		var db := Button.new()
+		db.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		db.text = dlabels[di]
+		UITheme.style_button(db, UITheme.CYAN, AudioManager.env_density == di, 12)
+		var cap_di: int = di
+		db.pressed.connect(func():
+			AudioManager.env_density = cap_di
+			AudioManager.play("click")
+			AudioManager.save_settings()
+			_open_settings_modal()
+		)
+		dhb.add_child(db)
+	_modal_body.add_child(dhb)
+
+	var mv_lbl := UITheme.make_label("Master Volume: %d%%" % int(round(AudioManager.master_volume * 100.0)), 12, UITheme.TEXT_DIM)
+	_modal_body.add_child(mv_lbl)
 	var mv := HSlider.new()
 	mv.min_value = 0.0
 	mv.max_value = 1.0
@@ -219,11 +248,55 @@ func _open_settings_modal() -> void:
 	mv.value = AudioManager.master_volume
 	mv.value_changed.connect(func(v: float):
 		AudioManager.master_volume = v
+		mv_lbl.text = "Master Volume: %d%%" % int(round(v * 100.0))
 		AudioManager.save_settings()
 	)
 	_modal_body.add_child(mv)
 
-	_modal_body.add_child(UITheme.make_label("Camera Speed / Sensitivity", 12, UITheme.TEXT_DIM))
+	var mus_lbl := UITheme.make_label("Music Volume: %d%%" % int(round(AudioManager.music_volume * 100.0)), 12, UITheme.TEXT_DIM)
+	_modal_body.add_child(mus_lbl)
+	var mus := HSlider.new()
+	mus.min_value = 0.0
+	mus.max_value = 1.0
+	mus.step = 0.05
+	mus.value = AudioManager.music_volume
+	mus.value_changed.connect(func(v: float):
+		AudioManager.music_volume = v
+		mus_lbl.text = "Music Volume: %d%%" % int(round(v * 100.0))
+		AudioManager.save_settings()
+	)
+	_modal_body.add_child(mus)
+
+	var sfx_lbl := UITheme.make_label("SFX Volume: %d%%" % int(round(AudioManager.sfx_volume * 100.0)), 12, UITheme.TEXT_DIM)
+	_modal_body.add_child(sfx_lbl)
+	var sv := HSlider.new()
+	sv.min_value = 0.0
+	sv.max_value = 1.0
+	sv.step = 0.05
+	sv.value = AudioManager.sfx_volume
+	sv.value_changed.connect(func(v: float):
+		AudioManager.sfx_volume = v
+		sfx_lbl.text = "SFX Volume: %d%%" % int(round(v * 100.0))
+		AudioManager.save_settings()
+	)
+	_modal_body.add_child(sv)
+
+	var amb_lbl := UITheme.make_label("City Ambience Volume: %d%%" % int(round(AudioManager.ambient_volume * 100.0)), 12, UITheme.TEXT_DIM)
+	_modal_body.add_child(amb_lbl)
+	var av := HSlider.new()
+	av.min_value = 0.0
+	av.max_value = 1.0
+	av.step = 0.05
+	av.value = AudioManager.ambient_volume
+	av.value_changed.connect(func(v: float):
+		AudioManager.ambient_volume = v
+		amb_lbl.text = "City Ambience Volume: %d%%" % int(round(v * 100.0))
+		AudioManager.save_settings()
+	)
+	_modal_body.add_child(av)
+
+	var cs_lbl := UITheme.make_label("Camera Sensitivity: %.1fx" % AudioManager.camera_sensitivity, 12, UITheme.TEXT_DIM)
+	_modal_body.add_child(cs_lbl)
 	var cs := HSlider.new()
 	cs.min_value = 0.5
 	cs.max_value = 2.0
@@ -231,6 +304,7 @@ func _open_settings_modal() -> void:
 	cs.value = AudioManager.camera_sensitivity
 	cs.value_changed.connect(func(v: float):
 		AudioManager.camera_sensitivity = v
+		cs_lbl.text = "Camera Sensitivity: %.1fx" % v
 		AudioManager.save_settings()
 	)
 	_modal_body.add_child(cs)

@@ -13,12 +13,13 @@ var _sun_light: DirectionalLight3D
 var _central_crystal: Node3D
 var _plots_root: Node3D
 var _buildings_root: Node3D
-var _traffic_root: Node3D
+var _fx_root: Node3D
 var _ghost_root: Node3D
+var living_sim: LivingCitySim
 
 var _plot_visuals: Dictionary = {} # plot_id -> {pad_mesh, frame_mesh, body, label}
 var _building_nodes: Dictionary = {} # plot_id -> BuildingInstance
-var _cars: Array[Dictionary] = []
+var _lamp_mats: Array[StandardMaterial3D] = []
 
 var _hovered_plot_id: String = ""
 var _ghost_node: Node3D = null
@@ -32,7 +33,6 @@ var _env_mat_cache: Dictionary = {}
 func _ready() -> void:
 	_setup_lighting_and_sky()
 	_build_city_environment()
-	_spawn_traffic()
 
 	_plots_root = Node3D.new()
 	_plots_root.name = "Plots"
@@ -42,9 +42,17 @@ func _ready() -> void:
 	_buildings_root.name = "Buildings"
 	add_child(_buildings_root)
 
+	_fx_root = Node3D.new()
+	_fx_root.name = "WorldFx"
+	add_child(_fx_root)
+
 	_ghost_root = Node3D.new()
 	_ghost_root.name = "PlacementGhostRoot"
 	add_child(_ghost_root)
+
+	living_sim = LivingCitySim.new()
+	living_sim.name = "LivingCitySim"
+	add_child(living_sim)
 
 	camera_rig = get_node_or_null("CityCamera") as CityCamera
 	if camera_rig == null:
@@ -55,19 +63,21 @@ func _ready() -> void:
 
 	if demo_city_mode:
 		_populate_demo_skyline()
+		living_sim.setup(true)
 		_update_day_night_lighting(20.5) # Iconic synthwave neon dusk for Main Menu!
 		return
 
 	_create_interactive_plots()
 	_sync_all_buildings_from_state(false)
 	_refresh_all_plot_visuals()
+	living_sim.setup(false)
 	_connect_signals()
 	_update_day_night_lighting(GameState.hour)
 
 
 func _connect_signals() -> void:
-	GameState.plot_purchased.connect(func(_pid: String): _refresh_all_plot_visuals())
-	GameState.district_unlocked.connect(func(_did: String): _refresh_all_plot_visuals())
+	GameState.plot_purchased.connect(_on_plot_purchased)
+	GameState.district_unlocked.connect(_on_district_unlocked)
 	GameState.building_constructed.connect(_on_building_constructed)
 	GameState.building_upgraded.connect(_on_building_upgraded)
 	GameState.building_demolished.connect(_on_building_demolished)
@@ -78,13 +88,19 @@ func _connect_signals() -> void:
 	GameState.time_updated.connect(func(_d: int, h: float): _update_day_night_lighting(h))
 	GameState.game_loaded.connect(_on_state_rebuilt)
 	GameState.game_reset.connect(_on_state_rebuilt)
-	AudioManager.settings_changed.connect(func(): _update_day_night_lighting(GameState.hour))
+	AudioManager.settings_changed.connect(func():
+		_update_day_night_lighting(GameState.hour)
+		if living_sim != null:
+			living_sim.refresh_from_city_state()
+	)
 
 
 func _on_state_rebuilt() -> void:
 	_sync_all_buildings_from_state(false)
 	_refresh_all_plot_visuals()
 	_clear_ghost()
+	if living_sim != null:
+		living_sim.refresh_from_city_state()
 	_update_day_night_lighting(GameState.hour)
 
 
@@ -160,6 +176,16 @@ func _update_day_night_lighting(hour: float) -> void:
 	var sun_pitch: float = lerpf(-32.0, -56.0, day_curve)
 	var sun_yaw: float = lerpf(-80.0, 35.0, clampf((eff_hour - 6.0) / 14.0, 0.0, 1.0))
 	_sun_light.rotation_degrees = Vector3(sun_pitch, sun_yaw, 0.0)
+
+	# Dynamic dusk/night illumination for building windows, neon signs, streetlamps & vehicle headlights!
+	var night_factor: float = clampf(1.0 - day_curve + dusk_factor * 0.35, 0.0, 1.0)
+	BuildingMeshBuilder.set_night_factor(night_factor)
+	if living_sim != null:
+		living_sim.set_night_factor(night_factor)
+	var lamp_energy: float = lerpf(0.45, 2.75, night_factor)
+	for lm in _lamp_mats:
+		if is_instance_valid(lm):
+			lm.emission_energy_multiplier = lamp_energy
 
 
 func _make_box_mesh(parent: Node3D, size: Vector3, pos: Vector3, color: Color, roughness: float = 0.75, metallic: float = 0.08, emit: Color = Color.BLACK, emit_energy: float = 0.0, shadows: bool = false) -> MeshInstance3D:
@@ -291,12 +317,20 @@ func _build_city_environment() -> void:
 		_make_box_mesh(env_root, Vector3(1.3, 0.09, 0.45), Vector3(5.2, 0.01, cw), Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.95, 0.45, 0.88), 0.55)
 		_make_box_mesh(env_root, Vector3(1.3, 0.09, 0.45), Vector3(-5.2, 0.01, cw), Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.95, 0.45, 0.88), 0.55)
 
-	# Harbor Industrial Waterfront Freight Piers & Cranes (NW seawall ambience)
-	for pier_x in [-34.0, -18.0]:
-		_make_box_mesh(env_root, Vector3(4.5, 0.65, 8.0), Vector3(pier_x, -0.5, -43.5), Color(0.14, 0.17, 0.24), 0.8)
-		_make_box_mesh(env_root, Vector3(0.55, 5.4, 0.55), Vector3(pier_x - 1.2, 2.3, -44.2), Color(0.85, 0.62, 0.16), 0.45, 0.35)
-		_make_box_mesh(env_root, Vector3(5.2, 0.45, 0.55), Vector3(pier_x + 0.6, 4.9, -44.2), Color(0.95, 0.72, 0.18), 0.4, 0.35)
-		_make_box_mesh(env_root, Vector3(0.35, 0.35, 0.35), Vector3(pier_x - 1.2, 5.25, -44.2), Color(1.0, 0.75, 0.18), 0.2, 0.0, Color(1.0, 0.75, 0.18), 1.8)
+	# Harbor Industrial Waterfront Freight Piers, Cranes & Stacked Shipping Containers (NW District Personality)
+	var container_cols: Array[Color] = [Color(0.92, 0.45, 0.16), Color(0.14, 0.56, 0.64), Color(0.88, 0.72, 0.18)]
+	for pier_idx in range(2):
+		var pier_x: float = -34.0 if pier_idx == 0 else -18.0
+		_make_box_mesh(env_root, Vector3(5.6, 0.65, 8.2), Vector3(pier_x, -0.5, -43.5), Color(0.14, 0.17, 0.24), 0.8)
+		_make_box_mesh(env_root, Vector3(0.55, 5.4, 0.55), Vector3(pier_x - 1.5, 2.3, -44.2), Color(0.85, 0.62, 0.16), 0.45, 0.35)
+		_make_box_mesh(env_root, Vector3(5.6, 0.45, 0.55), Vector3(pier_x + 0.5, 4.9, -44.2), Color(0.95, 0.72, 0.18), 0.4, 0.35)
+		_make_box_mesh(env_root, Vector3(0.35, 0.35, 0.35), Vector3(pier_x - 1.5, 5.25, -44.2), Color(1.0, 0.75, 0.18), 0.2, 0.0, Color(1.0, 0.75, 0.18), 1.8)
+		# Stacked colorful cargo containers on pier
+		_make_box_mesh(env_root, Vector3(1.4, 1.1, 2.8), Vector3(pier_x + 1.4, 0.4, -42.6), container_cols[pier_idx % 3], 0.6, 0.2)
+		_make_box_mesh(env_root, Vector3(1.4, 1.1, 2.8), Vector3(pier_x + 1.4, 1.52, -42.8), container_cols[(pier_idx + 1) % 3], 0.6, 0.2)
+
+	# District-Specific Landmarks & Street Ambience (Distinct Identity Across All 4 Quadrants!)
+	_build_district_decorations(env_root)
 
 	# 7. District Floating Name Labels in World Space
 	_add_district_marker(env_root, "NEON QUARTER", Vector3(-23.0, 0.35, 36.2), Color(0.0, 0.92, 1.0))
@@ -308,9 +342,49 @@ func _build_city_environment() -> void:
 	_build_distant_skyline(env_root)
 
 
+func _build_district_decorations(parent: Node3D) -> void:
+	# 1. Neon Quarter (SW): Cozy urban planter benches & glowing cyan welcome corner pylons
+	for bz in [12.5, 29.0]:
+		_make_box_mesh(parent, Vector3(0.7, 0.42, 2.0), Vector3(-4.6, 0.21, bz), Color(0.16, 0.22, 0.30), 0.7)
+		_make_box_mesh(parent, Vector3(0.74, 0.08, 2.04), Vector3(-4.6, 0.44, bz), Color(0.0, 0.90, 1.0), 0.2, 0.0, Color(0.0, 0.90, 1.0), 1.3)
+	_spawn_district_pylon(parent, Vector3(-43.8, 0.0, 36.2), Color(0.0, 0.92, 1.0))
+
+	# 2. Harbor Industrial (NW): Heavy amber floodlight masts & freight barrier bollards
+	for hz in [-12.5, -29.0]:
+		_make_box_mesh(parent, Vector3(0.28, 4.2, 0.28), Vector3(-43.8, 2.1, hz), Color(0.24, 0.24, 0.28), 0.5, 0.4)
+		var flood := _make_box_mesh(parent, Vector3(0.85, 0.32, 0.5), Vector3(-43.5, 4.25, hz), Color(1.0, 0.74, 0.20), 0.2, 0.0, Color(1.0, 0.74, 0.20), 2.1)
+		var fmat := flood.material_override as StandardMaterial3D
+		if fmat != null and not _lamp_mats.has(fmat):
+			_lamp_mats.append(fmat)
+	_spawn_district_pylon(parent, Vector3(-43.8, 0.0, -36.2), Color(0.98, 0.76, 0.20))
+
+	# 3. Midtown Plaza (SE): Vibrant magenta-lit holo-billboard kiosks & luxury promenade pillars
+	for mx in [13.0, 33.5]:
+		_make_box_mesh(parent, Vector3(0.32, 2.6, 0.32), Vector3(mx, 1.3, 4.55), Color(0.20, 0.14, 0.28), 0.4, 0.3)
+		_make_box_mesh(parent, Vector3(1.85, 1.15, 0.16), Vector3(mx, 2.35, 4.55), Color(0.96, 0.28, 0.84), 0.2, 0.0, Color(0.96, 0.28, 0.84), 1.65)
+	_spawn_district_pylon(parent, Vector3(43.8, 0.0, 36.2), Color(0.96, 0.32, 0.86))
+
+	# 4. Apex Tech Spire (NE): Futuristic glass transit kiosks & fiber-optic cyan sidewalk rails
+	for ax in [13.0, 33.5]:
+		_make_box_mesh(parent, Vector3(2.4, 0.14, 1.1), Vector3(ax, 2.25, -4.65), Color(0.16, 0.32, 0.52), 0.2, 0.5)
+		_make_box_mesh(parent, Vector3(2.45, 0.08, 0.12), Vector3(ax, 2.32, -4.15), Color(0.28, 0.78, 1.0), 0.2, 0.0, Color(0.28, 0.78, 1.0), 1.9)
+		_make_box_mesh(parent, Vector3(0.14, 2.2, 0.14), Vector3(ax - 1.0, 1.1, -5.0), Color(0.22, 0.28, 0.38), 0.4, 0.5)
+		_make_box_mesh(parent, Vector3(0.14, 2.2, 0.14), Vector3(ax + 1.0, 1.1, -5.0), Color(0.22, 0.28, 0.38), 0.4, 0.5)
+	_spawn_district_pylon(parent, Vector3(43.8, 0.0, -36.2), Color(0.28, 0.74, 1.0))
+
+
+func _spawn_district_pylon(parent: Node3D, pos: Vector3, col: Color) -> void:
+	_make_box_mesh(parent, Vector3(1.2, 0.5, 1.2), pos + Vector3(0.0, 0.25, 0.0), Color(0.14, 0.18, 0.26), 0.6)
+	_make_box_mesh(parent, Vector3(0.55, 5.2, 0.55), pos + Vector3(0.0, 2.85, 0.0), Color(0.12, 0.16, 0.24), 0.4, 0.4)
+	_make_box_mesh(parent, Vector3(0.62, 0.45, 0.62), pos + Vector3(0.0, 5.1, 0.0), col, 0.2, 0.0, col, 2.1)
+
+
 func _spawn_streetlamp(parent: Node3D, pos: Vector3, glow_color: Color) -> void:
 	_make_box_mesh(parent, Vector3(0.16, 2.8, 0.16), pos + Vector3(0.0, 1.4, 0.0), Color(0.18, 0.22, 0.30), 0.5, 0.4)
-	_make_box_mesh(parent, Vector3(0.45, 0.16, 0.45), pos + Vector3(0.0, 2.85, 0.0), glow_color, 0.2, 0.0, glow_color, 2.2)
+	var bulb := _make_box_mesh(parent, Vector3(0.45, 0.16, 0.45), pos + Vector3(0.0, 2.85, 0.0), glow_color, 0.2, 0.0, glow_color, 2.2)
+	var bmat := bulb.material_override as StandardMaterial3D
+	if bmat != null and not _lamp_mats.has(bmat):
+		_lamp_mats.append(bmat)
 
 
 func _spawn_stylized_tree(parent: Node3D, pos: Vector3) -> void:
@@ -358,37 +432,59 @@ func _build_distant_skyline(parent: Node3D) -> void:
 		_make_box_mesh(parent, Vector3(w + 0.12, 0.35, w + 0.12), pos + Vector3(0.0, h - 0.6, 0.0), nc, 0.2, 0.0, nc, 1.7)
 
 
-func _spawn_traffic() -> void:
-	_traffic_root = Node3D.new()
-	_traffic_root.name = "NeonTraffic"
-	add_child(_traffic_root)
+func _spawn_world_ring_pulse(world_pos: Vector3, col: Color, max_scale: float = 1.65) -> void:
+	if _fx_root == null or not is_inside_tree():
+		return
+	if AudioManager != null and not AudioManager.vfx_enabled:
+		return
+	var ring := MeshInstance3D.new()
+	var tmesh := TorusMesh.new()
+	tmesh.inner_radius = 3.2
+	tmesh.outer_radius = 3.6
+	tmesh.rings = 18
+	tmesh.ring_segments = 8
+	ring.mesh = tmesh
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(col.r, col.g, col.b, 0.9)
+	mat.emission_enabled = true
+	mat.emission = col
+	mat.emission_energy_multiplier = 2.3
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring.material_override = mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position = world_pos + Vector3(0.0, 0.35, 0.0)
+	ring.scale = Vector3(0.5, 1.0, 0.5)
+	_fx_root.add_child(ring)
 
-	var lanes: Array[Dictionary] = [
-		{"axis": "z", "lane_pos": 1.6, "dir": 1.0, "color": Color(0.0, 0.92, 1.0)},
-		{"axis": "z", "lane_pos": -1.6, "dir": -1.0, "color": Color(0.98, 0.32, 0.82)},
-		{"axis": "x", "lane_pos": 1.6, "dir": 1.0, "color": Color(1.0, 0.78, 0.22)},
-		{"axis": "x", "lane_pos": -1.6, "dir": -1.0, "color": Color(0.24, 0.96, 0.64)},
-	]
-	for lane in lanes:
-		for c in range(3):
-			var car := Node3D.new()
-			var col: Color = lane["color"]
-			_make_box_mesh(car, Vector3(0.75, 0.34, 1.45), Vector3(0.0, 0.28, 0.0), Color(0.14, 0.18, 0.26), 0.35, 0.45)
-			_make_box_mesh(car, Vector3(0.62, 0.12, 1.48), Vector3(0.0, 0.34, 0.0), col, 0.2, 0.0, col, 2.2)
-			if lane["axis"] == "x":
-				car.rotation_degrees = Vector3(0.0, 90.0 if lane["dir"] > 0 else -90.0, 0.0)
-			else:
-				car.rotation_degrees = Vector3(0.0, 0.0 if lane["dir"] > 0 else 180.0, 0.0)
-			_traffic_root.add_child(car)
-			var start_t: float = -34.0 + float(c) * 24.0 + randf_range(-3.0, 3.0)
-			_cars.append({
-				"node": car,
-				"axis": lane["axis"],
-				"lane_pos": float(lane["lane_pos"]),
-				"dir": float(lane["dir"]),
-				"t": start_t,
-				"speed": randf_range(7.5, 11.5),
-			})
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(ring, "scale", Vector3(max_scale, 1.0, max_scale), 0.65).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.65)
+	tw.chain().tween_callback(ring.queue_free)
+
+
+func _on_plot_purchased(plot_id: String) -> void:
+	_refresh_all_plot_visuals()
+	if GameState.plots.has(plot_id):
+		_spawn_world_ring_pulse(GameState.plots[plot_id]["position"], Color(0.18, 0.96, 0.62), 1.45)
+
+
+func _on_district_unlocked(district_id: String) -> void:
+	_refresh_all_plot_visuals()
+	var centers: Dictionary = {
+		"neon_quarter": Vector3(-18.0, 0.0, 16.0),
+		"harbor_industrial": Vector3(-18.0, 0.0, -16.0),
+		"midtown_commerce": Vector3(18.0, 0.0, 16.0),
+		"apex_spire": Vector3(18.0, 0.0, -16.0),
+	}
+	if centers.has(district_id):
+		var dcol: Color = BusinessCatalog.get_district(district_id).get("color", Color.CYAN)
+		_spawn_world_ring_pulse(centers[district_id], dcol, 3.8)
+		if camera_rig != null:
+			camera_rig.focus_on(centers[district_id], 40.0)
+	if living_sim != null:
+		living_sim.refresh_from_city_state()
 
 
 func _create_interactive_plots() -> void:
@@ -570,11 +666,15 @@ func _on_building_constructed(plot_id: String, bdata: Dictionary) -> void:
 		_building_nodes[plot_id].queue_free()
 	_spawn_building_node(plot_id, bdata, true)
 	_refresh_plot_visual(plot_id)
+	if living_sim != null:
+		living_sim.refresh_from_city_state()
 
 
 func _on_building_upgraded(plot_id: String, new_level: int) -> void:
 	if _building_nodes.has(plot_id) and is_instance_valid(_building_nodes[plot_id]):
-		(_building_nodes[plot_id] as BuildingInstance).rebuild_visuals(new_level, true)
+		(_building_nodes[plot_id] as BuildingInstance).rebuild_visuals(new_level, true, true)
+	if living_sim != null:
+		living_sim.refresh_from_city_state()
 
 
 func _on_building_demolished(plot_id: String) -> void:
@@ -583,6 +683,8 @@ func _on_building_demolished(plot_id: String) -> void:
 			_building_nodes[plot_id].queue_free()
 		_building_nodes.erase(plot_id)
 	_refresh_plot_visual(plot_id)
+	if living_sim != null:
+		living_sim.refresh_from_city_state()
 
 
 func _on_floating_cash_requested(plot_id: String, amount: float) -> void:
@@ -714,24 +816,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_pulse_time += delta
-	# Rotate central crystal obelisk
+	# Rotate central crystal obelisk smoothly
 	if _central_crystal != null:
 		_central_crystal.rotation.y += delta * 0.65
 		_central_crystal.position.y = 2.7 + sin(_pulse_time * 1.8) * 0.25
-
-	# Animate lightweight neon avenue traffic
-	for c in _cars:
-		var t: float = float(c["t"]) + float(c["dir"]) * float(c["speed"]) * delta
-		if t > 38.0:
-			t = -38.0
-		elif t < -38.0:
-			t = 38.0
-		c["t"] = t
-		var node: Node3D = c["node"]
-		if str(c["axis"]) == "z":
-			node.position = Vector3(float(c["lane_pos"]), 0.0, t)
-		else:
-			node.position = Vector3(t, 0.0, float(c["lane_pos"]))
 
 
 func _populate_demo_skyline() -> void:

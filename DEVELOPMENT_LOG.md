@@ -76,3 +76,42 @@
   - **Heavy Load Scene Nodes / Objects**: `3,864 -> 3,629 nodes`, `16,854 -> 15,804 objects`
   - **Primitives / Draw Calls**: `20,316` primitives, `262` draw calls
 - **Visual Comparison**: Verified before/after screenshots of Main Menu skyline, Daytime gameplay + Lv1 details + Event pill + Assigned Team Inspector, and formatted/sorted Objectives drawer.
+
+---
+
+## Phase 11 — The Living City Experience & Release Engineering (Completed)
+- **Date**: 2026-12-08
+- **Branch**: `feat/phase-11-living-city` (preserved Phase 10 polish & Inspector out-of-bounds fix cleanly in commit `64a8e3e` before beginning Phase 11).
+- **Tooling Note**: Godot 4.7.2-stable GUI editor was running locally (`PID 24676`, MCP plugin bound on `127.0.0.1:6551`), while `call_mcp_tool` was detached in this post-restart host turn. All compilation, live OpenGL 3.3 runtime tests, 1600x900 visual screenshot captures, performance benchmarks, and Windows export checks were executed directly via Godot 4.7.2 CLI (`Godot_v4.7.2-stable_win64_console.exe`).
+
+### Key Fixes & Features Implemented
+1. **Inspector Right-Edge Overflow Fix** (`scripts/ui/inspector_panel.gd`, `scripts/ui/management_panels.gd`):
+   - Replaced unwrapped long district description in `_build_purchasable_plot_inspector` `_add_kv` with a wrapped inner info card (`+10% Retail` badge + wrapped description), added `clip_contents = true` on both side panels, added ellipsis/wrap guards on headers & KV rows, and switched `_clear()` to `remove_child` before `queue_free`. Verified exact bounds: `pos_x=1258.0, width=330.0, right=1588.0 / 1600.0 (within_bounds=true)`.
+2. **Living City Environmental Simulation** (`scripts/city/living_city_sim.gd`):
+   - Pooled `MultiMeshInstance3D` system rendering up to **84 walking pedestrians** (8 outfit colors, varied height/skin tones, leg stride animation, right-hand sidewalk lane offsets, plaza strolls, and dynamic visits into active shop entrances), up to **44 multi-class vehicles** (Cyber-Sedan, Executive SUV, Metro Transit Shuttle, Industrial Delivery Van with glowing headlights/taillights, same-lane spacing, and smooth roundabout curving around the Central Plaza Monument), **32 factory steam puffs**, and **12 warehouse delivery drones** — all in ~11 batched draw calls with zero physics bodies.
+3. **Building & District Visual Identity** (`scripts/buildings/building_mesh_builder.gd`, `scripts/city/city_world.gd`, `scripts/buildings/building_instance.gd`):
+   - Distinct architectural silhouettes & operational `ActivityRotor` animations per category (Retail framed glass doors & bollards, Hospitality patio umbrellas & lanterns, Industrial pressurized tank & spinning exhaust turbine, Entertainment beacon prism, Tech quantum radar dish, Financial entrance colonnade pillars, Residential balcony eco-planters).
+   - 4 district environmental personalities: Neon Quarter planter benches/pylons, Harbor Industrial shipping containers/floodlight masts/cranes, Midtown Plaza magenta holo-billboard kiosks, Apex Tech Spire glass transit shelters.
+4. **Dynamic Day/Dusk/Night Illumination & Player Feedback** (`building_mesh_builder.gd`, `building_instance.gd`, `city_world.gd`, `game_hud.gd`):
+   - O(1) shared-material emission scaling for windows (`day=0.16 -> night=0.77`), neon signage, streetlamps, and vehicle headlights.
+   - Land purchase emerald ring pulse, district unlock expanding beacon + smooth camera focus, construction cyan ring wave, golden upgrade shockwave + 6 sparkle cubes, and animated top-center Achievement/Stage showcase banner.
+5. **4-Channel Procedural Audio & Configurable Density** (`scripts/core/procedural_audio.gd`, `scripts/core/audio_manager.gd`, `scripts/ui/management_panels.gd`, `scripts/ui/main_menu.gd`, `scripts/core/game_state.gd`):
+   - Synthesized pure-GDScript PCM 16-bit looping chill synthwave soundtrack, warm city/traffic ambience loop, and 4 additional feedback SFX (`land_buy`, `hire`, `district`, `menu_transition`).
+   - Added independent **Master / Music / SFX / City Ambience** sliders, **Low / Medium / High Living City Density** selector, and **Visual Effects** toggle to both In-Game and Main Menu Settings.
+6. **Release Engineering Audit** (`export_presets.cfg`, `.gitignore`):
+   - Fixed a latent release startup bug in `export_presets.cfg`: removed `addons/godot_mcp_toolkit/*` from `exclude_filter` so the export-safe self-destructing `MCPRuntimeServer` autoload closure does not fail at startup; excluded `tests/*` and markdown docs cleanly; added `/build/` to `.gitignore`.
+   - Ran `Godot_v4.7.2-stable_win64_console.exe --headless --export-release "Windows Desktop"`: verified Godot 4.7.2 export templates are not yet installed at `C:/Users/ASUS/AppData/Roaming/Godot/export_templates/4.7.2.stable/windows_release_x86_64.exe` (documented manual installation steps in `README.md`).
+
+### Phase 11 Tests & Performance Benchmarks (Intel Iris Xe, GL Compatibility, 1600x900)
+- **Automated QA Suite (`tests/qa_verifier.gd` via `tests/phase11_visual_runner.tscn`)**: **12 / 12 PASS**, 0 errors:
+  - All 9 Phase 10 economy/save/guard tests: **PASS** (`err=0.00` on 24h sim)
+  - Test 10 (`Living City Density & Business Activity`): **PASS** (`peds=15/30/43`, `vehs=9/18/26`, `steam=5`, `drones=2`)
+  - Test 11 (`4-Channel Procedural Audio & Settings Persistence`): **PASS** (`sfx_count=12`, `missing=0`, settings round-trip verified)
+  - Test 12 (`Dynamic Day/Night Window Illumination`): **PASS** (`window_emit day=0.16 -> night=0.77`)
+- **Steady-State Living City Performance (12 Multi-Level Buildings Across 4 Districts)**:
+  - **Low Density**: `30 peds`, `17 vehicles`, `3 steam`, `1 drone` — `363` draw calls, `57,772` primitives, `104.7 MB` static RAM
+  - **Medium Density (Default)**: `58 peds`, `32 vehicles`, `5 steam`, `2 drones` — **`60.0 FPS`**, `360` draw calls, `57,826` primitives, **`104.5 MB` static RAM**
+  - **High Density**: `84 peds`, `44 vehicles`, `7 steam`, `2 drones` — **`58.0 FPS`**, `341` draw calls, `56,554` primitives, **`104.5 MB` static RAM**
+  - **24-Building Heavy Stress Static RAM**: `228.9 MB` (down `-10.0 MB` vs Phase 10's `238.9 MB` and `-20.6 MB` vs pre-Phase 10's `249.5 MB`).
+- **Visual Captures Inspected (1600x900)**: Verified Main Menu with living pedestrians/traffic, Available Plot `$2,900` Inspector bounds fix, Sunlit Daytime living city, Electric Nighttime illuminated city with steam/traffic/cash popups, and 4-channel Audio Mixer + Density Settings panel.
+

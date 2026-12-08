@@ -1033,6 +1033,38 @@ func _build_settings_tab() -> void:
 	)
 	pvb.add_child(dn_chk)
 
+	var vfx_chk := CheckButton.new()
+	vfx_chk.text = "Visual Effects (Build Bursts, Steam, Drones & Cash Popups)"
+	vfx_chk.button_pressed = AudioManager.vfx_enabled
+	vfx_chk.toggled.connect(func(v: bool):
+		AudioManager.vfx_enabled = v
+		AudioManager.save_settings()
+	)
+	pvb.add_child(vfx_chk)
+
+	# Environmental Population & Traffic Density Selector
+	pvb.add_child(UITheme.make_label("Living City Density (Pedestrians, Traffic & Activity)", 12, UITheme.CYAN))
+	var dens_hb := HBoxContainer.new()
+	dens_hb.add_theme_constant_override("separation", 6)
+	var dens_labels: Array[String] = ["Low", "Medium", "High"]
+	for di in range(3):
+		var dbtn := Button.new()
+		dbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		dbtn.text = dens_labels[di]
+		UITheme.style_button(dbtn, UITheme.CYAN, AudioManager.env_density == di, 12)
+		var cap_di: int = di
+		dbtn.pressed.connect(func():
+			AudioManager.env_density = cap_di
+			AudioManager.play("click")
+			AudioManager.save_settings()
+			_refresh_now()
+		)
+		dens_hb.add_child(dbtn)
+	pvb.add_child(dens_hb)
+
+	pvb.add_child(UITheme.make_divider())
+	pvb.add_child(UITheme.make_label("AUDIO MIXER", 12, UITheme.CYAN))
+
 	var mv_lbl := UITheme.make_label("Master Volume: %d%%" % int(round(AudioManager.master_volume * 100.0)), 12, UITheme.TEXT_DIM)
 	pvb.add_child(mv_lbl)
 	var mv := HSlider.new()
@@ -1047,7 +1079,21 @@ func _build_settings_tab() -> void:
 	)
 	pvb.add_child(mv)
 
-	var sfx_lbl := UITheme.make_label("SFX Volume: %d%%" % int(round(AudioManager.sfx_volume * 100.0)), 12, UITheme.TEXT_DIM)
+	var mus_lbl := UITheme.make_label("Music Volume: %d%%" % int(round(AudioManager.music_volume * 100.0)), 12, UITheme.TEXT_DIM)
+	pvb.add_child(mus_lbl)
+	var mus := HSlider.new()
+	mus.min_value = 0.0
+	mus.max_value = 1.0
+	mus.step = 0.05
+	mus.value = AudioManager.music_volume
+	mus.value_changed.connect(func(v: float):
+		AudioManager.music_volume = v
+		mus_lbl.text = "Music Volume: %d%%" % int(round(v * 100.0))
+		AudioManager.save_settings()
+	)
+	pvb.add_child(mus)
+
+	var sfx_lbl := UITheme.make_label("Sound Effects Volume: %d%%" % int(round(AudioManager.sfx_volume * 100.0)), 12, UITheme.TEXT_DIM)
 	pvb.add_child(sfx_lbl)
 	var sv := HSlider.new()
 	sv.min_value = 0.0
@@ -1056,10 +1102,24 @@ func _build_settings_tab() -> void:
 	sv.value = AudioManager.sfx_volume
 	sv.value_changed.connect(func(v: float):
 		AudioManager.sfx_volume = v
-		sfx_lbl.text = "SFX Volume: %d%%" % int(round(v * 100.0))
+		sfx_lbl.text = "Sound Effects Volume: %d%%" % int(round(v * 100.0))
 		AudioManager.save_settings()
 	)
 	pvb.add_child(sv)
+
+	var amb_lbl := UITheme.make_label("City Ambience Volume: %d%%" % int(round(AudioManager.ambient_volume * 100.0)), 12, UITheme.TEXT_DIM)
+	pvb.add_child(amb_lbl)
+	var av := HSlider.new()
+	av.min_value = 0.0
+	av.max_value = 1.0
+	av.step = 0.05
+	av.value = AudioManager.ambient_volume
+	av.value_changed.connect(func(v: float):
+		AudioManager.ambient_volume = v
+		amb_lbl.text = "City Ambience Volume: %d%%" % int(round(v * 100.0))
+		AudioManager.save_settings()
+	)
+	pvb.add_child(av)
 
 	var cs_lbl := UITheme.make_label("Camera Speed / Sensitivity: %.1fx" % AudioManager.camera_sensitivity, 12, UITheme.TEXT_DIM)
 	pvb.add_child(cs_lbl)

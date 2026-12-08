@@ -323,7 +323,7 @@ func unlock_district(district_id: String) -> bool:
 		AudioManager.play("error")
 		return false
 	unlocked_districts.append(district_id)
-	AudioManager.play("upgrade")
+	AudioManager.play("district")
 	push_notification("District Unlocked!", "%s is now open for expansion." % dinfo["name"], "success")
 	district_unlocked.emit(district_id)
 	return true
@@ -347,7 +347,7 @@ func purchase_plot(plot_id: String) -> bool:
 		return false
 	p["owned"] = true
 	plots[plot_id] = p
-	AudioManager.play("cash")
+	AudioManager.play("land_buy")
 	push_notification("Plot Purchased", "Acquired land in %s for %s." % [BusinessCatalog.get_district(did).get("name", ""), FormatUtils.money(price)], "info")
 	plot_purchased.emit(plot_id)
 	return true
@@ -580,7 +580,7 @@ func hire_candidate(candidate_index: int, assign_plot_id: String = "") -> bool:
 	candidates.remove_at(candidate_index)
 	if candidates.size() < 3:
 		refresh_candidates(false)
-	AudioManager.play("click")
+	AudioManager.play("hire")
 	employees_changed.emit()
 	candidates_changed.emit()
 	state_mutated.emit()

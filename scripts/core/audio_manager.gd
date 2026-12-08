@@ -1,30 +1,53 @@
 extends Node
 
-## Centralized audio and user settings manager with pooled SFX playback.
+## Centralized multi-channel audio and user settings manager.
+## Supports independent Master, Music, SFX, and City Ambient volume controls,
+## pooled SFX playback, and persistent gameplay/environmental density settings.
 
 const SETTINGS_PATH: String = "user://settings.cfg"
 
+# --- Audio Volumes (0.0..1.0) ---
 var master_volume: float = 0.85
+var music_volume: float = 0.42
 var sfx_volume: float = 0.80
+var ambient_volume: float = 0.38
+
+# --- Gameplay & Visual Preferences ---
 var day_night_enabled: bool = true
 var autosave_enabled: bool = true
 var camera_sensitivity: float = 1.0
+var env_density: int = 1 # 0=Low, 1=Medium, 2=High
+var vfx_enabled: bool = true
 
 var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _next_player: int = 0
+var _music_player: AudioStreamPlayer
+var _ambient_player: AudioStreamPlayer
+var _city_activity_scale: float = 0.65
 
 signal settings_changed
 
 
 func _ready() -> void:
-	for i in range(6):
+	for i in range(8):
 		var p := AudioStreamPlayer.new()
 		p.name = "SfxPlayer_%d" % i
 		add_child(p)
 		_players.append(p)
+
+	_music_player = AudioStreamPlayer.new()
+	_music_player.name = "MusicPlayer"
+	add_child(_music_player)
+
+	_ambient_player = AudioStreamPlayer.new()
+	_ambient_player.name = "AmbientPlayer"
+	add_child(_ambient_player)
+
 	_load_sfx_library()
+	_init_procedural_audio()
 	load_settings()
+	_update_loop_volumes()
 
 
 func _load_sfx_library() -> void:
@@ -43,6 +66,47 @@ func _load_sfx_library() -> void:
 			_streams[key] = load(files[key])
 
 
+func _init_procedural_audio() -> void:
+	# Synthesize rich extra feedback SFX + looping soundtrack & city ambience cleanly in memory
+	_streams["land_buy"] = ProceduralAudio.build_chord_sfx([523.25, 659.25], 0.32, 0.55, 0.055)
+	_streams["hire"] = ProceduralAudio.build_chord_sfx([440.0, 587.33], 0.24, 0.48, 0.045)
+	_streams["district"] = ProceduralAudio.build_chord_sfx([392.0, 493.88, 587.33, 783.99], 0.72, 0.62, 0.065)
+	_streams["menu_transition"] = ProceduralAudio.build_chord_sfx([329.63, 493.88], 0.26, 0.42, 0.04)
+
+	# Avoid audio synthesis stalls when running headless CLI checks with dummy driver
+	if DisplayServer.get_name() == "headless":
+		return
+	_music_player.stream = ProceduralAudio.build_synthwave_music_loop()
+	_ambient_player.stream = ProceduralAudio.build_city_ambient_loop()
+	_music_player.play()
+	_ambient_player.play()
+
+
+func set_city_activity_level(level_0_to_1: float) -> void:
+	_city_activity_scale = clampf(0.55 + level_0_to_1 * 0.45, 0.55, 1.0)
+	_update_loop_volumes()
+
+
+func _update_loop_volumes() -> void:
+	if _music_player != null:
+		var mv: float = clampf(master_volume * music_volume, 0.0, 1.0)
+		if mv <= 0.001:
+			_music_player.volume_db = -80.0
+		else:
+			_music_player.volume_db = linear_to_db(mv * 0.55)
+			if _music_player.stream != null and not _music_player.playing:
+				_music_player.play()
+
+	if _ambient_player != null:
+		var av: float = clampf(master_volume * ambient_volume * _city_activity_scale, 0.0, 1.0)
+		if av <= 0.001:
+			_ambient_player.volume_db = -80.0
+		else:
+			_ambient_player.volume_db = linear_to_db(av * 0.65)
+			if _ambient_player.stream != null and not _ambient_player.playing:
+				_ambient_player.play()
+
+
 func play(sfx_name: String, pitch_variance: float = 0.04) -> void:
 	if not _streams.has(sfx_name):
 		return
@@ -57,24 +121,45 @@ func play(sfx_name: String, pitch_variance: float = 0.04) -> void:
 	player.play()
 
 
+func get_density_label() -> String:
+	match env_density:
+		0:
+			return "Low"
+		2:
+			return "High"
+		_:
+			return "Medium"
+
+
 func save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("audio", "master_volume", master_volume)
+	cfg.set_value("audio", "music_volume", music_volume)
 	cfg.set_value("audio", "sfx_volume", sfx_volume)
+	cfg.set_value("audio", "ambient_volume", ambient_volume)
 	cfg.set_value("gameplay", "day_night_enabled", day_night_enabled)
 	cfg.set_value("gameplay", "autosave_enabled", autosave_enabled)
 	cfg.set_value("gameplay", "camera_sensitivity", camera_sensitivity)
+	cfg.set_value("graphics", "env_density", env_density)
+	cfg.set_value("graphics", "vfx_enabled", vfx_enabled)
 	cfg.save(SETTINGS_PATH)
+	_update_loop_volumes()
 	settings_changed.emit()
 
 
 func load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) != OK:
+		_update_loop_volumes()
 		return
 	master_volume = float(cfg.get_value("audio", "master_volume", 0.85))
+	music_volume = float(cfg.get_value("audio", "music_volume", 0.42))
 	sfx_volume = float(cfg.get_value("audio", "sfx_volume", 0.80))
+	ambient_volume = float(cfg.get_value("audio", "ambient_volume", 0.38))
 	day_night_enabled = bool(cfg.get_value("gameplay", "day_night_enabled", true))
 	autosave_enabled = bool(cfg.get_value("gameplay", "autosave_enabled", true))
 	camera_sensitivity = float(cfg.get_value("gameplay", "camera_sensitivity", 1.0))
+	env_density = clampi(int(cfg.get_value("graphics", "env_density", 1)), 0, 2)
+	vfx_enabled = bool(cfg.get_value("graphics", "vfx_enabled", true))
+	_update_loop_volumes()
 	settings_changed.emit()

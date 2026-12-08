@@ -1,14 +1,19 @@
 class_name BuildingMeshBuilder
 extends RefCounted
 
-## Procedural stylized low-poly 3D building builder with shared mesh & material caching.
-## Generates recognizable architectural silhouettes per business category across 5 visual upgrade levels.
+## Procedural stylized low-poly 3D building builder with shared mesh & material caching,
+## dynamic day/night window & sign illumination, and category-specific operational rotors.
 
 static var _mat_cache: Dictionary = {}
 static var _unit_box: BoxMesh = null
 static var _unit_sphere: SphereMesh = null
 static var _cyl_cache: Dictionary = {}
 static var _torus_cache: Dictionary = {}
+
+## Shared material registries updated in O(1) as time of day shifts
+static var _window_mats: Array[StandardMaterial3D] = []
+static var _neon_mats: Array[StandardMaterial3D] = []
+static var _current_night_factor: float = 0.0
 
 
 static func _get_unit_box() -> BoxMesh:
@@ -28,8 +33,8 @@ static func _get_unit_sphere() -> SphereMesh:
 	return _unit_sphere
 
 
-static func _mat(albedo: Color, metallic: float = 0.12, roughness: float = 0.55, emission: Color = Color.BLACK, emit_energy: float = 0.0) -> StandardMaterial3D:
-	var key: String = "%s|%.2f|%.2f|%s|%.2f" % [albedo.to_html(true), metallic, roughness, emission.to_html(false), emit_energy]
+static func _mat(albedo: Color, metallic: float = 0.12, roughness: float = 0.55, emission: Color = Color.BLACK, emit_energy: float = 0.0, tag: String = "") -> StandardMaterial3D:
+	var key: String = "%s|%.2f|%.2f|%s|%.2f|%s" % [albedo.to_html(true), metallic, roughness, emission.to_html(false), emit_energy, tag]
 	if _mat_cache.has(key):
 		return _mat_cache[key]
 	var m := StandardMaterial3D.new()
@@ -40,8 +45,35 @@ static func _mat(albedo: Color, metallic: float = 0.12, roughness: float = 0.55,
 		m.emission_enabled = true
 		m.emission = emission
 		m.emission_energy_multiplier = emit_energy
+		m.set_meta("base_emit", emit_energy)
 	_mat_cache[key] = m
+	if tag == "window":
+		_window_mats.append(m)
+		_apply_night_to_mat(m, "window", _current_night_factor)
+	elif tag == "neon":
+		_neon_mats.append(m)
+		_apply_night_to_mat(m, "neon", _current_night_factor)
 	return m
+
+
+static func _apply_night_to_mat(m: StandardMaterial3D, tag: String, night_f: float) -> void:
+	if not m.emission_enabled:
+		return
+	var base_e: float = float(m.get_meta("base_emit", 1.0))
+	if tag == "window":
+		m.emission_energy_multiplier = base_e * lerpf(0.32, 1.55, night_f)
+	elif tag == "neon":
+		m.emission_energy_multiplier = base_e * lerpf(0.68, 1.45, night_f)
+
+
+static func set_night_factor(night_0_to_1: float) -> void:
+	_current_night_factor = clampf(night_0_to_1, 0.0, 1.0)
+	for m in _window_mats:
+		if is_instance_valid(m):
+			_apply_night_to_mat(m, "window", _current_night_factor)
+	for m in _neon_mats:
+		if is_instance_valid(m):
+			_apply_night_to_mat(m, "neon", _current_night_factor)
 
 
 static func _add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, node_name: String = "", cast_shadows: bool = true) -> MeshInstance3D:
@@ -114,18 +146,18 @@ static func _add_torus(parent: Node3D, inner_r: float, outer_r: float, pos: Vect
 
 
 static func build_building(parent: Node3D, def: BusinessDefinition, level: int) -> float:
-	# Returns total visual roof height so status badges & cash popups sit neatly overhead.
 	var base_mat := _mat(def.primary_color, 0.18, 0.48)
 	var accent_mat := _mat(def.accent_color, 0.28, 0.38)
 	var dark_mat := _mat(def.primary_color.darkened(0.42), 0.22, 0.62)
 	var trim_mat := _mat(Color(0.24, 0.30, 0.40), 0.35, 0.42)
-	var glass_mat := _mat(Color(0.14, 0.30, 0.48), 0.58, 0.16, def.neon_color.darkened(0.45), 0.38)
-	var warm_win_mat := _mat(Color(0.96, 0.87, 0.66), 0.08, 0.24, Color(1.0, 0.82, 0.48), 0.72)
-	var neon_mat := _mat(def.neon_color, 0.05, 0.18, def.neon_color, 1.55)
-	var halo_mat := _mat(def.neon_color, 0.0, 0.12, def.neon_color, 1.95)
+	var glass_mat := _mat(Color(0.14, 0.30, 0.48), 0.58, 0.16, def.neon_color.darkened(0.38), 0.50, "window")
+	var warm_win_mat := _mat(Color(0.96, 0.87, 0.66), 0.08, 0.24, Color(1.0, 0.82, 0.48), 0.82, "window")
+	var neon_mat := _mat(def.neon_color, 0.05, 0.18, def.neon_color, 1.55, "neon")
+	var halo_mat := _mat(def.neon_color, 0.0, 0.12, def.neon_color, 1.95, "neon")
 	var plinth_mat := _mat(Color(0.14, 0.18, 0.25), 0.12, 0.70)
+	var foliage_mat := _mat(Color(0.14, 0.56, 0.44), 0.05, 0.75)
 
-	# Sleek architectural sidewalk plinth with glowing entrance trim
+	# Sleek architectural sidewalk plinth with glowing entrance welcome strip
 	_add_box(parent, Vector3(6.4, 0.24, 6.4), Vector3(0.0, 0.12, 0.0), plinth_mat, "", false)
 	_add_box(parent, Vector3(5.6, 0.08, 0.14), Vector3(0.0, 0.26, 3.05), neon_mat, "", false)
 
@@ -134,7 +166,7 @@ static func build_building(parent: Node3D, def: BusinessDefinition, level: int) 
 
 	match style:
 		"industrial", "industrial_farm", "warehouse":
-			roof_y = _build_industrial(parent, style, level, base_mat, accent_mat, dark_mat, glass_mat, neon_mat)
+			roof_y = _build_industrial(parent, style, level, base_mat, accent_mat, dark_mat, trim_mat, glass_mat, neon_mat)
 		"entertainment", "entertainment_dome":
 			roof_y = _build_entertainment(parent, style, level, base_mat, accent_mat, dark_mat, glass_mat, neon_mat)
 		"tech", "tech_tower", "tech_hq":
@@ -142,13 +174,13 @@ static func build_building(parent: Node3D, def: BusinessDefinition, level: int) 
 		"financial", "corporate_hq":
 			roof_y = _build_financial(parent, style, level, base_mat, accent_mat, dark_mat, glass_mat, neon_mat)
 		"residential":
-			roof_y = _build_residential(parent, level, base_mat, accent_mat, dark_mat, warm_win_mat, neon_mat)
+			roof_y = _build_residential(parent, level, base_mat, accent_mat, dark_mat, warm_win_mat, neon_mat, foliage_mat)
 		"food", "hotel":
 			roof_y = _build_hospitality(parent, style, level, base_mat, accent_mat, dark_mat, trim_mat, warm_win_mat, glass_mat, neon_mat)
 		_:
 			roof_y = _build_retail(parent, style, level, base_mat, accent_mat, dark_mat, trim_mat, glass_mat, neon_mat)
 
-	# Level 4+ Architectural Plinth Uplight Pillars (grounded cleanly at base corners — never floating!)
+	# Level 4+ Architectural Plinth Uplight Pillars (grounded cleanly at base corners)
 	if level >= 4:
 		var corner_offsets: Array[Vector3] = [
 			Vector3(-2.9, 0.55, -2.9),
@@ -160,7 +192,7 @@ static func build_building(parent: Node3D, def: BusinessDefinition, level: int) 
 			_add_box(parent, Vector3(0.24, 0.72, 0.24), co, dark_mat, "", false)
 			_add_box(parent, Vector3(0.28, 0.16, 0.28), co + Vector3(0.0, 0.38, 0.0), neon_mat, "", false)
 
-	# Level 5 Landmark Rotating Holo-Ring Crown (crisp, saturated, architectural!)
+	# Level 5 Landmark Rotating Holo-Ring Crown
 	if level >= 5:
 		var rotor := Node3D.new()
 		rotor.name = "HoloRotor"
@@ -176,7 +208,6 @@ static func build_building(parent: Node3D, def: BusinessDefinition, level: int) 
 
 
 static func _add_rooftop_units(parent: Node3D, top_y: float, dark_mat: Material, trim_mat: Material, neon_mat: Material) -> void:
-	# Handcrafted rooftop HVAC box + mini solar strip so Lv1 roofs never look like bare flat slabs!
 	_add_box(parent, Vector3(1.15, 0.38, 0.95), Vector3(-1.1, top_y + 0.32, -0.75), trim_mat, "", false)
 	_add_box(parent, Vector3(0.75, 0.24, 0.75), Vector3(1.15, top_y + 0.25, -0.85), dark_mat, "", false)
 	_add_box(parent, Vector3(1.65, 0.10, 0.45), Vector3(0.15, top_y + 0.20, 0.65), neon_mat, "", false)
@@ -190,38 +221,37 @@ static func _build_retail(parent: Node3D, style: String, level: int, base_mat: M
 	var stories: int = level + (1 if is_mall else 0)
 	var total_h: float = float(stories) * floor_h + 0.65
 
-	# Main storefront volume
 	_add_box(parent, Vector3(base_w, total_h, base_d), Vector3(0.0, 0.24 + total_h * 0.5, 0.0), base_mat)
-	# Illuminated front storefront display glass + recessed entrance frame
+	# Illuminated front storefront display glass + central framed entry doors + side display windows
 	_add_box(parent, Vector3(base_w - 0.75, 1.25, 0.18), Vector3(0.0, 0.95, base_d * 0.5 + 0.04), glass_mat, "", false)
+	_add_box(parent, Vector3(1.15, 1.35, 0.24), Vector3(0.0, 0.95, base_d * 0.5 + 0.08), dark_mat, "", false)
+	_add_box(parent, Vector3(0.92, 1.15, 0.28), Vector3(0.0, 0.92, base_d * 0.5 + 0.08), neon_mat, "", false)
 	_add_box(parent, Vector3(0.18, 1.25, base_d - 1.3), Vector3(base_w * 0.5 + 0.04, 0.95, 0.0), glass_mat, "", false)
 	_add_box(parent, Vector3(0.18, 1.25, base_d - 1.3), Vector3(-base_w * 0.5 - 0.04, 0.95, 0.0), glass_mat, "", false)
-	# Sleek storefront canopy awning
+	# Sleek storefront canopy awning + sidewalk display bollards
 	_add_box(parent, Vector3(base_w + 0.35, 0.22, 0.95), Vector3(0.0, 1.82, base_d * 0.5 + 0.35), accent_mat)
 	_add_box(parent, Vector3(base_w + 0.4, 0.10, 0.12), Vector3(0.0, 1.82, base_d * 0.5 + 0.84), neon_mat, "", false)
+	for bx in [-2.1, 2.1]:
+		_add_box(parent, Vector3(0.22, 0.65, 0.22), Vector3(bx, 0.56, 2.85), trim_mat, "", false)
+		_add_box(parent, Vector3(0.24, 0.14, 0.24), Vector3(bx, 0.92, 2.85), neon_mat, "", false)
 
-	# Upper story horizontal window ribbons
 	for s in range(1, stories):
 		var wy: float = 0.24 + float(s) * floor_h + 0.8
 		_add_box(parent, Vector3(base_w + 0.08, 0.52, base_d - 0.65), Vector3(0.0, wy, 0.0), glass_mat, "", false)
 		_add_box(parent, Vector3(base_w - 0.65, 0.52, base_d + 0.08), Vector3(0.0, wy, 0.0), glass_mat, "", false)
 
 	var top_y: float = 0.24 + total_h
-	# Rooftop parapet rim (4 sleek edges around recessed roof deck)
 	_add_box(parent, Vector3(base_w + 0.22, 0.26, base_d + 0.22), Vector3(0.0, top_y + 0.13, 0.0), dark_mat)
 	if level == 1:
 		_add_rooftop_units(parent, top_y, dark_mat, trim_mat, neon_mat)
-		# Compact illuminated storefront roof sign
 		_add_box(parent, Vector3(2.3, 0.52, 0.18), Vector3(0.0, top_y + 0.52, base_d * 0.42), accent_mat, "", false)
 		_add_box(parent, Vector3(2.05, 0.26, 0.22), Vector3(0.0, top_y + 0.52, base_d * 0.42), neon_mat, "", false)
 		top_y += 0.8
 	elif level >= 2:
-		# Glowing rooftop sign board
 		_add_box(parent, Vector3(3.2, 0.85, 0.24), Vector3(0.0, top_y + 0.78, base_d * 0.32), accent_mat)
 		_add_box(parent, Vector3(2.9, 0.52, 0.28), Vector3(0.0, top_y + 0.78, base_d * 0.32), neon_mat, "", false)
 		top_y += 1.2
 	if level >= 3:
-		# Stepped glass atrium crown
 		var atrium_h: float = 1.6 + float(level - 3) * 1.1
 		_add_box(parent, Vector3(base_w * 0.62, atrium_h, base_d * 0.62), Vector3(0.0, top_y - 0.8 + atrium_h * 0.5, -0.35), glass_mat)
 		_add_box(parent, Vector3(base_w * 0.66, 0.14, base_d * 0.66), Vector3(0.0, top_y - 0.8 + atrium_h, -0.35), neon_mat, "", false)
@@ -238,16 +268,19 @@ static func _build_hospitality(parent: Node3D, style: String, level: int, base_m
 	var total_h: float = float(stories) * floor_h + 0.55
 
 	_add_box(parent, Vector3(w, total_h, d), Vector3(0.0, 0.24 + total_h * 0.5, -0.2), base_mat)
-	# Warm glowing patio & side cafe windows
 	_add_box(parent, Vector3(w - 0.7, 1.2, 0.2), Vector3(0.0, 0.92, d * 0.5 - 0.16), warm_mat, "", false)
 	_add_box(parent, Vector3(0.18, 1.1, d - 1.4), Vector3(w * 0.5 + 0.04, 0.92, -0.2), warm_mat, "", false)
-	# Layered hospitality awning
 	_add_box(parent, Vector3(w + 0.3, 0.25, 1.1), Vector3(0.0, 1.75, d * 0.5 + 0.28), accent_mat)
 	_add_box(parent, Vector3(w + 0.32, 0.10, 0.12), Vector3(0.0, 1.68, d * 0.5 + 0.84), neon_mat, "", false)
 
-	# Outdoor terrace tables at ground front
-	for tx in [-1.4, 0.0, 1.4]:
+	# Outdoor café patio tables WITH stylized patio umbrellas & warm table lanterns!
+	for tx in [-1.5, 0.0, 1.5]:
 		_add_cyl(parent, 0.32, 0.28, 0.45, Vector3(tx, 0.46, 2.55), accent_mat, 8)
+		if tx != 0.0:
+			_add_cyl(parent, 0.04, 0.04, 1.05, Vector3(tx, 0.95, 2.55), trim_mat, 6)
+			_add_cyl(parent, 0.08, 0.65, 0.22, Vector3(tx, 1.48, 2.55), accent_mat, 8)
+		else:
+			_add_sphere(parent, 0.14, Vector3(tx, 0.80, 2.55), warm_mat)
 
 	for s in range(1, stories):
 		var wy: float = 0.24 + float(s) * floor_h + 0.75
@@ -258,11 +291,9 @@ static func _build_hospitality(parent: Node3D, style: String, level: int, base_m
 	_add_box(parent, Vector3(w + 0.25, 0.28, d + 0.25), Vector3(0.0, top_y + 0.14, -0.2), dark_mat)
 	if level == 1 and not is_hotel:
 		_add_rooftop_units(parent, top_y, dark_mat, trim_mat, neon_mat)
-		# Cozy illuminated cafe emblem sign
 		_add_cyl(parent, 0.55, 0.55, 0.16, Vector3(0.0, top_y + 0.62, d * 0.35), neon_mat, 12)
 		top_y += 0.85
 	elif level >= 2 or is_hotel:
-		# Rooftop neon lounge / penthouse deck
 		var ph_h: float = 1.15 + float(maxi(0, level - 2)) * 0.75
 		_add_box(parent, Vector3(w * 0.65, ph_h, d * 0.65), Vector3(0.0, top_y + 0.28 + ph_h * 0.5, -0.2), accent_mat)
 		_add_box(parent, Vector3(w * 0.68, 0.16, d * 0.68), Vector3(0.0, top_y + 0.28 + ph_h, -0.2), neon_mat, "", false)
@@ -270,7 +301,7 @@ static func _build_hospitality(parent: Node3D, style: String, level: int, base_m
 	return top_y
 
 
-static func _build_industrial(parent: Node3D, style: String, level: int, base_mat: Material, accent_mat: Material, dark_mat: Material, glass_mat: Material, neon_mat: Material) -> float:
+static func _build_industrial(parent: Node3D, style: String, level: int, base_mat: Material, accent_mat: Material, dark_mat: Material, trim_mat: Material, glass_mat: Material, neon_mat: Material) -> float:
 	if style == "industrial_farm":
 		var h: float = 2.2 + float(level) * 1.45
 		_add_box(parent, Vector3(5.2, 0.9, 5.0), Vector3(0.0, 0.69, 0.0), base_mat)
@@ -300,6 +331,18 @@ static func _build_industrial(parent: Node3D, style: String, level: int, base_ma
 	for rx in [-1.6, 0.0, 1.6]:
 		_add_box(parent, Vector3(1.3, 0.65, 4.2), Vector3(rx, 0.24 + fh + 0.3, 0.35), accent_mat)
 	_add_box(parent, Vector3(5.52, 0.18, 4.52), Vector3(0.0, 0.24 + fh * 0.72, 0.35), neon_mat, "", false)
+	# Side cylindrical pressurized industrial tank
+	_add_cyl(parent, 0.72, 0.72, 2.2, Vector3(2.3, 1.34, -1.9), trim_mat, 10)
+	_add_cyl(parent, 0.76, 0.76, 0.14, Vector3(2.3, 2.1, -1.9), neon_mat, 10)
+
+	# Animated operational rooftop exhaust turbine!
+	var rotor := Node3D.new()
+	rotor.name = "ActivityRotor"
+	rotor.position = Vector3(1.2, 0.24 + fh + 0.72, 1.0)
+	parent.add_child(rotor)
+	_add_box(rotor, Vector3(1.25, 0.08, 0.24), Vector3.ZERO, trim_mat, "", false)
+	_add_box(rotor, Vector3(0.24, 0.08, 1.25), Vector3.ZERO, trim_mat, "", false)
+
 	var stack_count: int = clampi(level, 1, 3)
 	var max_stack: float = 0.24 + fh + 2.4 + float(level) * 0.65
 	for i in range(stack_count):
@@ -330,17 +373,22 @@ static func _build_entertainment(parent: Node3D, style: String, level: int, base
 		top_y += dome_r * 0.75
 	else:
 		_add_box(parent, Vector3(4.2, 0.4, 4.0), Vector3(0.0, top_y + 0.2, 0.0), dark_mat)
-		top_y += 0.5
+		# Rotating neon spotlight beacon on Lv1-2 arcades & cinemas!
+		var rotor := Node3D.new()
+		rotor.name = "ActivityRotor"
+		rotor.position = Vector3(0.0, top_y + 0.85, 0.0)
+		parent.add_child(rotor)
+		var prism := _add_box(rotor, Vector3(0.75, 0.55, 0.75), Vector3.ZERO, neon_mat, "", false)
+		prism.rotation_degrees = Vector3(25.0, 45.0, 0.0)
+		top_y += 1.2
 	return top_y
 
 
 static func _build_tech(parent: Node3D, style: String, level: int, base_mat: Material, accent_mat: Material, dark_mat: Material, trim_mat: Material, glass_mat: Material, neon_mat: Material) -> float:
 	var is_hq: bool = (style == "tech_hq")
 	var base_h: float = 3.2 + float(level) * 2.0 + (2.4 if is_hq else 0.0)
-	# Sleek titanium & neon lower podium
 	_add_box(parent, Vector3(5.4, 2.2, 5.4), Vector3(0.0, 1.34, 0.0), dark_mat)
 	_add_box(parent, Vector3(5.55, 0.16, 5.55), Vector3(0.0, 2.45, 0.0), neon_mat, "", false)
-	# Glass core monolith with crisp horizontal floor bands
 	_add_box(parent, Vector3(4.3, base_h, 4.3), Vector3(0.0, 2.44 + base_h * 0.5, 0.0), glass_mat)
 	for rx in [-2.18, 0.0, 2.18]:
 		_add_box(parent, Vector3(0.24, base_h + 0.25, 4.46), Vector3(rx, 2.44 + base_h * 0.5, 0.0), base_mat)
@@ -349,12 +397,10 @@ static func _build_tech(parent: Node3D, style: String, level: int, base_mat: Mat
 		var by: float = 3.4 + float(b) * 2.2
 		if by < 2.44 + base_h - 0.5:
 			_add_box(parent, Vector3(4.48, 0.14, 4.48), Vector3(0.0, by, 0.0), trim_mat, "", false)
-	# Vertical glowing data-conduit strips flush to tower
 	_add_box(parent, Vector3(0.18, base_h, 4.54), Vector3(0.0, 2.44 + base_h * 0.5, 0.0), neon_mat, "", false)
 	_add_box(parent, Vector3(4.54, base_h, 0.18), Vector3(0.0, 2.44 + base_h * 0.5, 0.0), neon_mat, "", false)
 
 	var top_y: float = 2.44 + base_h
-	# Sleek tiered architectural glass crown (no blocky solid cube!)
 	_add_box(parent, Vector3(4.55, 0.22, 4.55), Vector3(0.0, top_y + 0.11, 0.0), dark_mat)
 	if level >= 2 or is_hq:
 		var crown_h: float = 1.45 + float(level - 1) * 0.55
@@ -362,11 +408,19 @@ static func _build_tech(parent: Node3D, style: String, level: int, base_mat: Mat
 		_add_box(parent, Vector3(3.22, crown_h * 0.55, 2.4), Vector3(0.0, top_y + 0.22 + crown_h * 0.5, 0.0), glass_mat, "", false)
 		_add_box(parent, Vector3(2.4, crown_h * 0.55, 3.22), Vector3(0.0, top_y + 0.22 + crown_h * 0.5, 0.0), glass_mat, "", false)
 		_add_box(parent, Vector3(3.26, 0.16, 3.26), Vector3(0.0, top_y + 0.22 + crown_h, 0.0), neon_mat, "", false)
-		# Dual sleek roof fins + comms needle
 		_add_box(parent, Vector3(0.24, 1.3, 2.2), Vector3(-1.1, top_y + 0.22 + crown_h + 0.6, 0.0), accent_mat)
 		_add_box(parent, Vector3(0.24, 1.3, 2.2), Vector3(1.1, top_y + 0.22 + crown_h + 0.6, 0.0), accent_mat)
 		_add_cyl(parent, 0.05, 0.20, 2.5, Vector3(0.0, top_y + 0.22 + crown_h + 1.25, 0.0), neon_mat, 8)
 		top_y += crown_h + 2.4
+	else:
+		# Rotating quantum scanner array on Lv1 Research Lab / Software Studio!
+		var rotor := Node3D.new()
+		rotor.name = "ActivityRotor"
+		rotor.position = Vector3(0.0, top_y + 0.85, 0.0)
+		parent.add_child(rotor)
+		var dish := _add_torus(rotor, 0.72, 0.85, Vector3.ZERO, neon_mat)
+		dish.rotation_degrees = Vector3(55.0, 0.0, 0.0)
+		top_y += 1.4
 	return top_y
 
 
@@ -375,6 +429,10 @@ static func _build_financial(parent: Node3D, style: String, level: int, base_mat
 	var tiers: int = (3 + level) if is_corp_hq else (2 + level)
 	var cur_y: float = 0.24
 	var cur_w: float = 5.6 if is_corp_hq else 5.0
+
+	# Prestigious Art-Deco Entrance Colonnade Pillars at ground front
+	for px in [-1.8, -0.65, 0.65, 1.8]:
+		_add_cyl(parent, 0.20, 0.24, 2.15, Vector3(px, 1.32, cur_w * 0.5 + 0.18), accent_mat, 8)
 
 	for t in range(tiers):
 		var th: float = 2.25 if t == 0 else (2.0 + (0.45 if is_corp_hq else 0.0))
@@ -390,7 +448,7 @@ static func _build_financial(parent: Node3D, style: String, level: int, base_mat
 	return cur_y + spire_h
 
 
-static func _build_residential(parent: Node3D, level: int, base_mat: Material, accent_mat: Material, dark_mat: Material, warm_mat: Material, neon_mat: Material) -> float:
+static func _build_residential(parent: Node3D, level: int, base_mat: Material, accent_mat: Material, dark_mat: Material, warm_mat: Material, neon_mat: Material, foliage_mat: Material) -> float:
 	var floors: int = level + 1
 	var fh: float = 1.55
 	var cur_y: float = 0.24
@@ -400,13 +458,15 @@ static func _build_residential(parent: Node3D, level: int, base_mat: Material, a
 		_add_box(parent, Vector3(4.72, 0.55, 3.4), Vector3(offset_x, cur_y + fh * 0.55, 0.0), warm_mat, "", false)
 		_add_box(parent, Vector3(3.6, 0.55, 4.52), Vector3(offset_x, cur_y + fh * 0.55, 0.0), warm_mat, "", false)
 		_add_box(parent, Vector3(4.95, 0.16, 4.75), Vector3(offset_x, cur_y + fh, 0.0), accent_mat)
+		# Balcony emerald eco-planter accent
+		_add_box(parent, Vector3(1.4, 0.22, 0.35), Vector3(offset_x + (1.3 if f % 2 == 0 else -1.3), cur_y + fh + 0.14, 2.2), foliage_mat, "", false)
 		if f == floors - 1:
 			_add_box(parent, Vector3(4.8, 0.12, 4.6), Vector3(offset_x, cur_y + fh + 0.14, 0.0), neon_mat, "", false)
 		cur_y += fh
 
 	_add_box(parent, Vector3(3.0, 0.38, 2.8), Vector3(0.0, cur_y + 0.25, 0.0), dark_mat)
-	_add_sphere(parent, 0.62, Vector3(-0.7, cur_y + 0.85, 0.0), neon_mat)
-	_add_sphere(parent, 0.52, Vector3(0.7, cur_y + 0.78, 0.2), accent_mat)
+	_add_sphere(parent, 0.62, Vector3(-0.7, cur_y + 0.85, 0.0), foliage_mat)
+	_add_sphere(parent, 0.52, Vector3(0.7, cur_y + 0.78, 0.2), neon_mat)
 	return cur_y + 1.2
 
 
