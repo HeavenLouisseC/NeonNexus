@@ -13,18 +13,23 @@ signal district_unlocked(district_id: String)
 signal building_constructed(plot_id: String, building_data: Dictionary)
 signal building_upgraded(plot_id: String, new_level: int)
 signal building_demolished(plot_id: String)
+signal building_operations_changed(plot_id: String)
 signal selection_changed(plot_id: String)
 signal placement_mode_changed(business_id: String)
 signal employees_changed()
 signal candidates_changed()
 @warning_ignore("unused_signal")
 signal research_unlocked(research_id: String)
+@warning_ignore("unused_signal")
+signal research_progress_changed(active_research: Dictionary)
 signal research_points_changed(rp: float)
 signal objective_updated()
 @warning_ignore("unused_signal")
 signal achievement_unlocked(ach_data: Dictionary)
 @warning_ignore("unused_signal")
 signal stage_changed(new_stage: int, stage_info: Dictionary)
+@warning_ignore("unused_signal")
+signal progression_history_changed()
 signal market_event_changed(event_data: Dictionary)
 @warning_ignore("unused_signal")
 signal economy_updated(snapshot: Dictionary)
@@ -90,13 +95,16 @@ var _next_emp_id: int = 1
 
 # --- Progression & Events ---
 var unlocked_research: Array[String] = []
+var active_research: Dictionary = {} # {id, hours_required, hours_done, started_day, paid_cash, paid_rp}
 var completed_objectives: Array[String] = []
 var claimed_objectives: Array[String] = []
 var unlocked_achievements: Array[String] = []
+var progression_history: Array[Dictionary] = [] # [{day, kind, title, detail}]
 var daily_history: Array[Dictionary] = [] # [{day, revenue, expenses, profit, cash, valuation}]
 var active_event: Dictionary = {}
 var active_contracts: Array[Dictionary] = []
 var rivals: Array[Dictionary] = []
+var rival_feed: Array[String] = []
 
 # --- Runtime UI Interaction State (not persisted) ---
 var selected_plot_id: String = ""
@@ -135,12 +143,15 @@ func new_game(emit_signals: bool = true) -> void:
 	_next_emp_id = 1
 
 	unlocked_research.clear()
+	active_research = {}
 	completed_objectives.clear()
 	claimed_objectives.clear()
 	unlocked_achievements.clear()
+	progression_history.clear()
 	daily_history.clear()
 	active_event = {}
 	active_contracts.clear()
+	rival_feed.clear()
 	selected_plot_id = ""
 	placement_business_id = ""
 	onboarding_dismissed = false
@@ -197,9 +208,15 @@ func _init_rivals() -> void:
 			"id": "apex_retail",
 			"name": "Apex Retail Group",
 			"sector": "Retail",
+			"strategy": "Low-Cost Volume",
+			"strategy_desc": "Floods downtown streets with discount storefronts, pressuring Retail demand until outscaled or acquired.",
 			"base_valuation": 85000.0,
 			"valuation": 85000.0,
-			"growth_rate": 0.025,
+			"growth_rate": 0.024,
+			"base_pressure": 0.06,
+			"max_pressure": 0.09,
+			"player_share": 0.0,
+			"active_pressure": 0.06,
 			"acquired": false,
 			"buyout_bonus": 0.15,
 		},
@@ -207,19 +224,47 @@ func _init_rivals() -> void:
 			"id": "vanguard_ind",
 			"name": "Vanguard Logistics",
 			"sector": "Industrial",
+			"strategy": "Supply Consolidator",
+			"strategy_desc": "Controls port freight corridors, creating Industrial demand pressure and competing for harbor capacity.",
 			"base_valuation": 420000.0,
 			"valuation": 420000.0,
-			"growth_rate": 0.028,
+			"growth_rate": 0.027,
+			"base_pressure": 0.06,
+			"max_pressure": 0.08,
+			"player_share": 0.0,
+			"active_pressure": 0.06,
 			"acquired": false,
 			"buyout_bonus": 0.18,
+		},
+		{
+			"id": "nova_tech",
+			"name": "Nova Horizon Tech",
+			"sector": "Technology",
+			"strategy": "Innovation Pioneer",
+			"strategy_desc": "Pursues aggressive R&D patents across Apex Tech Spire, competing for enterprise Technology clients.",
+			"base_valuation": 1100000.0,
+			"valuation": 1100000.0,
+			"growth_rate": 0.029,
+			"base_pressure": 0.07,
+			"max_pressure": 0.09,
+			"player_share": 0.0,
+			"active_pressure": 0.07,
+			"acquired": false,
+			"buyout_bonus": 0.20,
 		},
 		{
 			"id": "helios_cap",
 			"name": "Helios Capital Corp",
 			"sector": "Financial",
+			"strategy": "Premium Conglomerate",
+			"strategy_desc": "Dominates high-margin institutional finance; acquiring them unlocks unmatched Financial yield.",
 			"base_valuation": 3200000.0,
 			"valuation": 3200000.0,
 			"growth_rate": 0.030,
+			"base_pressure": 0.08,
+			"max_pressure": 0.11,
+			"player_share": 0.0,
+			"active_pressure": 0.08,
 			"acquired": false,
 			"buyout_bonus": 0.22,
 		},
@@ -311,22 +356,76 @@ func is_district_unlocked(district_id: String) -> bool:
 	return unlocked_districts.has(district_id)
 
 
-func unlock_district(district_id: String) -> bool:
+func can_unlock_district(district_id: String) -> Dictionary:
 	if is_district_unlocked(district_id):
-		return false
+		return {"ok": false, "reason": "Already unlocked."}
 	var dinfo: Dictionary = BusinessCatalog.get_district(district_id)
 	if dinfo.is_empty():
-		return false
+		return {"ok": false, "reason": "Unknown district."}
+	var min_stage: int = int(dinfo.get("min_stage", 1))
+	if current_stage < min_stage:
+		var sinfo: Dictionary = BusinessCatalog.get_stage_info(min_stage)
+		return {"ok": false, "reason": "Requires Stage %d (%s)." % [min_stage, str(sinfo.get("title", ""))]}
 	var cost: float = float(dinfo.get("unlock_cost", 0.0))
-	if not spend_cash(cost, false):
-		push_notification("Insufficient Funds", "Need %s to unlock %s." % [FormatUtils.money(cost), dinfo["name"]], "warning")
+	if not can_afford(cost):
+		return {"ok": false, "reason": "Need %s." % FormatUtils.money(cost)}
+	return {"ok": true, "reason": "", "cost": cost}
+
+
+func unlock_district(district_id: String) -> bool:
+	var check: Dictionary = can_unlock_district(district_id)
+	if not bool(check["ok"]):
+		push_notification("District Locked", str(check["reason"]), "warning")
 		AudioManager.play("error")
+		return false
+	var dinfo: Dictionary = BusinessCatalog.get_district(district_id)
+	var cost: float = float(check["cost"])
+	if not spend_cash(cost, false):
 		return false
 	unlocked_districts.append(district_id)
 	AudioManager.play("district")
 	push_notification("District Unlocked!", "%s is now open for expansion." % dinfo["name"], "success")
+	var pm := get_node_or_null("/root/ProgressionManager")
+	if pm != null and pm.has_method("record_progression_event"):
+		pm.call("record_progression_event", "district", "Unlocked %s" % str(dinfo["name"]), "Expanded into %s for %s" % [str(dinfo["name"]), FormatUtils.money(cost)])
 	district_unlocked.emit(district_id)
+	state_mutated.emit()
 	return true
+
+
+func get_district_summary(district_id: String) -> Dictionary:
+	var dinfo: Dictionary = BusinessCatalog.get_district(district_id)
+	var total_plots: int = 0
+	var owned_plots: int = 0
+	var occupied_plots: int = 0
+	var daily_rev: float = 0.0
+	var daily_prof: float = 0.0
+	var per_b: Dictionary = last_economy_snapshot.get("per_building", {})
+	for pid in plots:
+		var p: Dictionary = plots[pid]
+		if str(p["district_id"]) != district_id:
+			continue
+		total_plots += 1
+		if bool(p["owned"]):
+			owned_plots += 1
+		if buildings.has(pid):
+			occupied_plots += 1
+			if per_b.has(pid):
+				daily_rev += float(per_b[pid].get("daily_revenue", 0.0))
+				daily_prof += float(per_b[pid].get("daily_profit", 0.0))
+	return {
+		"district_id": district_id,
+		"unlocked": is_district_unlocked(district_id),
+		"min_stage": int(dinfo.get("min_stage", 1)),
+		"unlock_cost": float(dinfo.get("unlock_cost", 0.0)),
+		"total_plots": total_plots,
+		"owned_plots": owned_plots,
+		"occupied_plots": occupied_plots,
+		"available_plots": total_plots - owned_plots,
+		"empty_owned_plots": owned_plots - occupied_plots,
+		"daily_revenue": daily_rev,
+		"daily_profit": daily_prof,
+	}
 
 
 func purchase_plot(plot_id: String) -> bool:
@@ -406,6 +505,8 @@ func construct_building(plot_id: String, business_id: String) -> bool:
 		"plot_id": plot_id,
 		"business_id": business_id,
 		"level": 1,
+		"is_open": true,
+		"pricing_tier": 1, # 0=Budget, 1=Standard, 2=Premium
 		"constructed_day": day,
 		"total_earned": 0.0,
 		"last_daily_revenue": 0.0,
@@ -492,6 +593,42 @@ func demolish_building(plot_id: String) -> bool:
 	return true
 
 
+func set_building_open(plot_id: String, is_open: bool) -> bool:
+	if not buildings.has(plot_id):
+		return false
+	var bdata: Dictionary = buildings[plot_id]
+	if bool(bdata.get("is_open", true)) == is_open:
+		return false
+	bdata["is_open"] = is_open
+	buildings[plot_id] = bdata
+	var def: BusinessDefinition = BusinessCatalog.get_definition(str(bdata["business_id"]))
+	var bname: String = def.display_name if def != null else plot_id
+	AudioManager.play("click")
+	push_notification(
+		"Operations Resumed" if is_open else "Operations Paused",
+		"%s is now %s." % [bname, "open for business" if is_open else "paused (35% standby upkeep, zero stock cost)"],
+		"info"
+	)
+	building_operations_changed.emit(plot_id)
+	state_mutated.emit()
+	return true
+
+
+func set_building_pricing(plot_id: String, tier: int) -> bool:
+	if not buildings.has(plot_id):
+		return false
+	var clamped: int = clampi(tier, 0, 2)
+	var bdata: Dictionary = buildings[plot_id]
+	if int(bdata.get("pricing_tier", 1)) == clamped:
+		return false
+	bdata["pricing_tier"] = clamped
+	buildings[plot_id] = bdata
+	AudioManager.play("click")
+	building_operations_changed.emit(plot_id)
+	state_mutated.emit()
+	return true
+
+
 # --- Employee System ---
 func get_workforce_capacity() -> int:
 	var cap: int = BASE_WORKFORCE_CAP + int(_get_progression_mod("get_workforce_cap_bonus", 0))
@@ -566,6 +703,11 @@ func hire_candidate(candidate_index: int, assign_plot_id: String = "") -> bool:
 		push_notification("Insufficient Funds", "Need %s hiring fee." % FormatUtils.money(cost), "warning")
 		AudioManager.play("error")
 		return false
+	var validated_plot: String = assign_plot_id
+	if not validated_plot.is_empty():
+		var mcap: int = get_max_staff_for_plot(validated_plot)
+		if not buildings.has(validated_plot) or (mcap > 0 and get_employees_for_plot(validated_plot).size() >= mcap):
+			validated_plot = ""
 	var emp: Dictionary = {
 		"id": "emp_%d" % _next_emp_id,
 		"name": str(cand["name"]),
@@ -573,7 +715,7 @@ func hire_candidate(candidate_index: int, assign_plot_id: String = "") -> bool:
 		"skill": int(cand["skill"]),
 		"salary": float(cand["salary"]),
 		"productivity": float(cand["productivity"]),
-		"assigned_plot_id": assign_plot_id,
+		"assigned_plot_id": validated_plot,
 	}
 	_next_emp_id += 1
 	employees.append(emp)
@@ -628,14 +770,52 @@ func quick_hire_for_plot(plot_id: String) -> bool:
 	return hire_candidate(best_idx, plot_id)
 
 
-func assign_employee(emp_id: String, plot_id: String) -> void:
+func assign_employee(emp_id: String, plot_id: String) -> bool:
+	var target_emp: Dictionary = {}
 	for emp in employees:
 		if str(emp["id"]) == emp_id:
-			emp["assigned_plot_id"] = plot_id
-			AudioManager.play("click")
-			employees_changed.emit()
-			state_mutated.emit()
-			return
+			target_emp = emp
+			break
+	if target_emp.is_empty():
+		return false
+	var cur_pid: String = str(target_emp.get("assigned_plot_id", ""))
+	if cur_pid == plot_id:
+		return false
+	if not plot_id.is_empty():
+		if not buildings.has(plot_id):
+			return false
+		var max_staff: int = get_max_staff_for_plot(plot_id)
+		if max_staff > 0 and get_employees_for_plot(plot_id).size() >= max_staff:
+			push_notification("Staffing Full", "This business is already at peak staffing capacity (%d)." % max_staff, "warning")
+			AudioManager.play("error")
+			return false
+	target_emp["assigned_plot_id"] = plot_id
+	AudioManager.play("click")
+	employees_changed.emit()
+	state_mutated.emit()
+	return true
+
+
+func get_role_match_bonus(emp: Dictionary, category: String) -> float:
+	var role: String = str(emp.get("role", ""))
+	var sectors: Array = EconomyConfig.ROLE_SECTOR_MATCH.get(role, [])
+	if sectors.has("ALL"):
+		return EconomyConfig.SHIFT_MANAGER_BONUS
+	if sectors.has(category):
+		return EconomyConfig.ROLE_MATCH_BONUS
+	return 0.0
+
+
+func count_role_matched_employees() -> int:
+	var matched: int = 0
+	for emp in employees:
+		var pid: String = str(emp.get("assigned_plot_id", ""))
+		if pid.is_empty() or not buildings.has(pid):
+			continue
+		var def: BusinessDefinition = BusinessCatalog.get_definition(str(buildings[pid]["business_id"]))
+		if def != null and get_role_match_bonus(emp, def.category) > 0.001:
+			matched += 1
+	return matched
 
 
 func unassign_one_from_plot(plot_id: String) -> void:
@@ -765,6 +945,28 @@ func count_buildings_in_category(category: String) -> int:
 	return n
 
 
+func count_distinct_categories() -> int:
+	var cats: Dictionary = {}
+	for pid in buildings:
+		var def: BusinessDefinition = BusinessCatalog.get_definition(str(buildings[pid]["business_id"]))
+		if def != null:
+			cats[def.category] = true
+	return cats.size()
+
+
+func count_profitable_buildings() -> int:
+	var n: int = 0
+	var per_b: Dictionary = last_economy_snapshot.get("per_building", {})
+	for pid in buildings:
+		var b: Dictionary = buildings[pid]
+		if not bool(b.get("is_open", true)):
+			continue
+		var prof: float = float(per_b[pid].get("daily_profit", 0.0)) if per_b.has(pid) else float(b.get("last_daily_profit", 0.0))
+		if prof > 0.0:
+			n += 1
+	return n
+
+
 func has_research(research_id: String) -> bool:
 	return unlocked_research.has(research_id)
 
@@ -804,31 +1006,58 @@ func to_save_dict() -> Dictionary:
 		"employees": employees.duplicate(true),
 		"next_emp_id": _next_emp_id,
 		"unlocked_research": unlocked_research.duplicate(),
+		"active_research": active_research.duplicate(true),
 		"completed_objectives": completed_objectives.duplicate(),
 		"claimed_objectives": claimed_objectives.duplicate(),
 		"unlocked_achievements": unlocked_achievements.duplicate(),
+		"progression_history": progression_history.duplicate(true),
 		"daily_history": daily_history.duplicate(true),
 		"active_event": active_event.duplicate(true),
 		"active_contracts": active_contracts.duplicate(true),
 		"rivals": rivals.duplicate(true),
+		"rival_feed": rival_feed.duplicate(),
 		"onboarding_dismissed": onboarding_dismissed,
 	}
 
 
-func from_save_dict(data: Dictionary) -> bool:
+func validate_save_dict(data: Dictionary) -> Dictionary:
 	if not data.has("cash") or not data.has("day"):
+		return {"ok": false, "reason": "Save payload missing required 'cash' or 'day' fields."}
+	var raw_cash = data["cash"]
+	if not (raw_cash is float or raw_cash is int):
+		return {"ok": false, "reason": "Invalid 'cash' field type."}
+	var cash_f: float = float(raw_cash)
+	if is_nan(cash_f) or is_inf(cash_f):
+		return {"ok": false, "reason": "Corrupted non-finite cash value."}
+	var raw_day = data["day"]
+	if not (raw_day is float or raw_day is int) or int(raw_day) < 1:
+		return {"ok": false, "reason": "Invalid 'day' value."}
+	if data.has("buildings") and not (data["buildings"] is Array):
+		return {"ok": false, "reason": "Invalid 'buildings' collection."}
+	if data.has("employees") and not (data["employees"] is Array):
+		return {"ok": false, "reason": "Invalid 'employees' collection."}
+	if data.has("unlocked_districts") and not (data["unlocked_districts"] is Array):
+		return {"ok": false, "reason": "Invalid 'unlocked_districts' collection."}
+	if data.has("active_research") and not (data["active_research"] is Dictionary):
+		return {"ok": false, "reason": "Invalid 'active_research' payload."}
+	return {"ok": true, "reason": ""}
+
+
+func from_save_dict(data: Dictionary) -> bool:
+	var vcheck: Dictionary = validate_save_dict(data)
+	if not bool(vcheck["ok"]):
 		return false
-	# Full clean reset first so nothing ever duplicates!
+	# Full clean reset AFTER validation passes so corrupted saves never wipe live state!
 	new_game(false)
 
 	cash = float(data.get("cash", STARTING_CASH))
-	lifetime_revenue = float(data.get("lifetime_revenue", 0.0))
-	lifetime_expenses = float(data.get("lifetime_expenses", 0.0))
+	lifetime_revenue = maxf(0.0, float(data.get("lifetime_revenue", 0.0)))
+	lifetime_expenses = maxf(0.0, float(data.get("lifetime_expenses", 0.0)))
 	peak_daily_profit = float(data.get("peak_daily_profit", 0.0))
-	total_buildings_constructed = int(data.get("total_buildings_constructed", 0))
-	total_upgrades_performed = int(data.get("total_upgrades_performed", 0))
-	total_employees_trained = int(data.get("total_employees_trained", 0))
-	loan_balance = float(data.get("loan_balance", 0.0))
+	total_buildings_constructed = maxi(0, int(data.get("total_buildings_constructed", 0)))
+	total_upgrades_performed = maxi(0, int(data.get("total_upgrades_performed", 0)))
+	total_employees_trained = maxi(0, int(data.get("total_employees_trained", 0)))
+	loan_balance = maxf(0.0, float(data.get("loan_balance", 0.0)))
 
 	day = maxi(1, int(data.get("day", 1)))
 	hour = clampf(float(data.get("hour", 8.0)), 0.0, 23.99)
@@ -861,6 +1090,8 @@ func from_save_dict(data: Dictionary) -> bool:
 				plots[pid]["owned"] = true
 				var bcopy: Dictionary = b_raw.duplicate(true)
 				bcopy["level"] = clampi(int(bcopy.get("level", 1)), 1, 5)
+				bcopy["is_open"] = bool(bcopy.get("is_open", true))
+				bcopy["pricing_tier"] = clampi(int(bcopy.get("pricing_tier", 1)), 0, 2)
 				buildings[pid] = bcopy
 
 	employees.clear()
@@ -872,27 +1103,64 @@ func from_save_dict(data: Dictionary) -> bool:
 				continue
 			seen_emp[eid] = true
 			var ecopy: Dictionary = e_raw.duplicate(true)
+			ecopy["skill"] = clampi(int(ecopy.get("skill", 1)), 1, 5)
+			ecopy["salary"] = maxf(25.0, float(ecopy.get("salary", 95.0)))
+			ecopy["productivity"] = clampf(float(ecopy.get("productivity", 1.0 + float(int(ecopy["skill"]) - 1) * EconomyConfig.SKILL_PRODUCTIVITY_STEP)), 0.5, EconomyConfig.MAX_EMPLOYEE_PRODUCTIVITY)
 			var ap: String = str(ecopy.get("assigned_plot_id", ""))
 			if not ap.is_empty() and not buildings.has(ap):
 				ecopy["assigned_plot_id"] = ""
 			employees.append(ecopy)
 	_next_emp_id = maxi(int(data.get("next_emp_id", employees.size() + 1)), employees.size() + 1)
 
+	var pm := get_node_or_null("/root/ProgressionManager")
 	unlocked_research.clear()
 	for r in data.get("unlocked_research", []):
-		unlocked_research.append(str(r))
+		var rs: String = str(r)
+		if rs.is_empty() or unlocked_research.has(rs):
+			continue
+		if pm != null and pm.has_method("get_research_item") and (pm.call("get_research_item", rs) as Dictionary).is_empty():
+			continue
+		unlocked_research.append(rs)
+
+	active_research = {}
+	var ar_raw = data.get("active_research", {})
+	if ar_raw is Dictionary and not ar_raw.is_empty():
+		var arid: String = str(ar_raw.get("id", ""))
+		var valid_ar: bool = (not arid.is_empty() and not unlocked_research.has(arid))
+		if valid_ar and pm != null and pm.has_method("get_research_item"):
+			valid_ar = not (pm.call("get_research_item", arid) as Dictionary).is_empty()
+		if valid_ar:
+			active_research = {
+				"id": arid,
+				"hours_required": maxf(1.0, float(ar_raw.get("hours_required", 12.0))),
+				"hours_done": clampf(float(ar_raw.get("hours_done", 0.0)), 0.0, maxf(1.0, float(ar_raw.get("hours_required", 12.0)))),
+				"started_day": maxi(1, int(ar_raw.get("started_day", day))),
+				"paid_cash": maxf(0.0, float(ar_raw.get("paid_cash", 0.0))),
+				"paid_rp": maxf(0.0, float(ar_raw.get("paid_rp", 0.0))),
+			}
 
 	completed_objectives.clear()
 	for o in data.get("completed_objectives", []):
-		completed_objectives.append(str(o))
+		var os: String = str(o)
+		if not os.is_empty() and not completed_objectives.has(os):
+			completed_objectives.append(os)
 
 	claimed_objectives.clear()
 	for o in data.get("claimed_objectives", []):
-		claimed_objectives.append(str(o))
+		var os: String = str(o)
+		if not os.is_empty() and not claimed_objectives.has(os):
+			claimed_objectives.append(os)
 
 	unlocked_achievements.clear()
 	for a in data.get("unlocked_achievements", []):
-		unlocked_achievements.append(str(a))
+		var as_id: String = str(a)
+		if not as_id.is_empty() and not unlocked_achievements.has(as_id):
+			unlocked_achievements.append(as_id)
+
+	progression_history.clear()
+	for ph in data.get("progression_history", []):
+		if ph is Dictionary:
+			progression_history.append(ph.duplicate(true))
 
 	daily_history.clear()
 	for h in data.get("daily_history", []):
@@ -907,12 +1175,25 @@ func from_save_dict(data: Dictionary) -> bool:
 		if c is Dictionary:
 			active_contracts.append(c.duplicate(true))
 
+	# Hydrate saved rivals onto canonical profiles so v1 saves cleanly gain Phase 15 strategy fields & nova_tech!
 	var saved_rivals = data.get("rivals", [])
 	if saved_rivals is Array and saved_rivals.size() > 0:
-		rivals.clear()
+		var saved_map: Dictionary = {}
 		for rv in saved_rivals:
-			if rv is Dictionary:
-				rivals.append(rv.duplicate(true))
+			if rv is Dictionary and not str(rv.get("id", "")).is_empty():
+				saved_map[str(rv["id"])] = rv
+		for i in range(rivals.size()):
+			var rid: String = str(rivals[i]["id"])
+			if saved_map.has(rid):
+				var srv: Dictionary = saved_map[rid]
+				rivals[i]["valuation"] = maxf(float(rivals[i]["base_valuation"]), float(srv.get("valuation", rivals[i]["valuation"])))
+				rivals[i]["acquired"] = bool(srv.get("acquired", false))
+				if bool(rivals[i]["acquired"]):
+					rivals[i]["active_pressure"] = 0.0
+
+	rival_feed.clear()
+	for rf in data.get("rival_feed", []):
+		rival_feed.append(str(rf))
 
 	refresh_candidates(false)
 	game_loaded.emit()
@@ -925,5 +1206,7 @@ func from_save_dict(data: Dictionary) -> bool:
 	rivals_updated.emit()
 	contracts_updated.emit()
 	objective_updated.emit()
+	research_progress_changed.emit(active_research)
+	progression_history_changed.emit()
 	market_event_changed.emit(active_event)
 	return true

@@ -87,3 +87,16 @@ static func make_divider() -> ColorRect:
 	cr.custom_minimum_size = Vector2(0, 1)
 	cr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return cr
+
+
+static func apply_touch_targets_recursive(node: Node, min_button_h: float = 44.0, wrap_long_buttons: bool = false) -> void:
+	if node is Button:
+		var btn: Button = node
+		btn.custom_minimum_size.y = maxf(btn.custom_minimum_size.y, min_button_h)
+		if wrap_long_buttons and btn.text.length() > 22:
+			btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	elif node is HSlider:
+		var sl: HSlider = node
+		sl.custom_minimum_size.y = maxf(sl.custom_minimum_size.y, 34.0)
+	for child in node.get_children():
+		apply_touch_targets_recursive(child, min_button_h, wrap_long_buttons)

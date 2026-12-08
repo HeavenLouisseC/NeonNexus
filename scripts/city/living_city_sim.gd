@@ -44,6 +44,9 @@ var _veh_body_mm: MultiMesh
 var _veh_cabin_mm: MultiMesh
 var _veh_head_mm: MultiMesh
 var _veh_tail_mm: MultiMesh
+var _veh_class_mms: Array[MultiMesh] = []
+var _use_custom_vehicles: bool = false
+var _use_custom_pedestrians: bool = false
 var _veh_head_mat: StandardMaterial3D
 var _veh_tail_mat: StandardMaterial3D
 
@@ -61,6 +64,11 @@ var _active_ped_count: int = 26
 var _active_veh_count: int = 16
 var _active_steam_count: int = 0
 var _active_drone_count: int = 0
+var _cached_density: int = 1
+var _ped_accum_dt: float = 0.0
+var _ped_skip_toggle: bool = false
+var _ped_mmi_nodes: Array[MultiMeshInstance3D] = []
+var _steam_mmi_node: MultiMeshInstance3D = null
 
 var _sim_time: float = 0.0
 var _rng := RandomNumberGenerator.new()
@@ -129,7 +137,8 @@ func _create_mm_node(node_name: String, mesh: Mesh, count: int, mat: Material, u
 	mm.instance_count = count
 	mm.mesh = mesh
 	mmi.multimesh = mm
-	mmi.material_override = mat
+	if mat != null:
+		mmi.material_override = mat
 	for i in range(count):
 		mm.set_instance_transform(i, HIDE_XFORM)
 		if use_colors:
@@ -138,11 +147,45 @@ func _create_mm_node(node_name: String, mesh: Mesh, count: int, mat: Material, u
 	return mm
 
 
+func _prepare_vehicle_mesh(src_mesh: Mesh, body_mat: Material, glass_mat: Material, dark_mat: Material) -> Mesh:
+	var dup: Mesh = src_mesh.duplicate() as Mesh
+	for s in range(dup.get_surface_count()):
+		var sm: Material = dup.surface_get_material(s)
+		if sm == null:
+			continue
+		var mname: String = sm.resource_name
+		if mname.begins_with("Mat_VehBody"):
+			dup.surface_set_material(s, body_mat)
+		elif mname.begins_with("Mat_VehCabin"):
+			dup.surface_set_material(s, glass_mat)
+		elif mname.begins_with("Mat_VehDark"):
+			dup.surface_set_material(s, dark_mat)
+		elif mname.begins_with("Mat_VehHeadlight"):
+			dup.surface_set_material(s, _veh_head_mat)
+		elif mname.begins_with("Mat_VehTaillight"):
+			dup.surface_set_material(s, _veh_tail_mat)
+	return dup
+
+
+func _prepare_ped_mesh(src_mesh: Mesh, outfit_mat: Material, dark_mat: Material) -> Mesh:
+	var dup: Mesh = src_mesh.duplicate() as Mesh
+	for s in range(dup.get_surface_count()):
+		var sm: Material = dup.surface_get_material(s)
+		if sm == null:
+			continue
+		var mname: String = sm.resource_name
+		if mname.begins_with("Mat_PedOutfit") or mname.begins_with("Mat_PedSkin"):
+			dup.surface_set_material(s, outfit_mat)
+		else:
+			dup.surface_set_material(s, dark_mat)
+	return dup
+
+
 func _build_multimeshes() -> void:
 	var unit_box := BuildingMeshBuilder._get_unit_box()
 	var unit_sphere := BuildingMeshBuilder._get_unit_sphere()
 
-	# Pedestrian materials (vertex-colored so 1 material renders all varied outfits!)
+	# Pedestrian materials (vertex-colored so 1 material renders all varied outfits & skin tones!)
 	var ped_mat := StandardMaterial3D.new()
 	ped_mat.vertex_color_use_as_albedo = true
 	ped_mat.roughness = 0.65
@@ -152,21 +195,53 @@ func _build_multimeshes() -> void:
 	ped_leg_mat.albedo_color = Color(0.14, 0.17, 0.24)
 	ped_leg_mat.roughness = 0.78
 
-	_ped_body_mm = _create_mm_node("PedBodies", unit_box, MAX_PEDESTRIANS, ped_mat, true)
-	_ped_head_mm = _create_mm_node("PedHeads", unit_sphere, MAX_PEDESTRIANS, ped_mat, true)
-	_ped_leg_l_mm = _create_mm_node("PedLegL", unit_box, MAX_PEDESTRIANS, ped_leg_mat, false)
-	_ped_leg_r_mm = _create_mm_node("PedLegR", unit_box, MAX_PEDESTRIANS, ped_leg_mat, false)
+	_use_custom_pedestrians = false
+	var ped_meshes: Dictionary = AssetRegistry.get_pedestrian_meshes()
+	if ped_meshes.has("Ped_Torso") and ped_meshes.has("Ped_Head") and ped_meshes.has("Ped_LegL") and ped_meshes.has("Ped_LegR"):
+		_use_custom_pedestrians = true
+		var torso_m: Mesh = _prepare_ped_mesh(ped_meshes["Ped_Torso"] as Mesh, ped_mat, ped_leg_mat)
+		var head_m: Mesh = _prepare_ped_mesh(ped_meshes["Ped_Head"] as Mesh, ped_mat, ped_leg_mat)
+		var leg_l_m: Mesh = _prepare_ped_mesh(ped_meshes["Ped_LegL"] as Mesh, ped_mat, ped_leg_mat)
+		var leg_r_m: Mesh = _prepare_ped_mesh(ped_meshes["Ped_LegR"] as Mesh, ped_mat, ped_leg_mat)
+		_ped_body_mm = _create_mm_node("PedBodies", torso_m, MAX_PEDESTRIANS, null, true)
+		_ped_head_mm = _create_mm_node("PedHeads", head_m, MAX_PEDESTRIANS, null, true)
+		_ped_leg_l_mm = _create_mm_node("PedLegL", leg_l_m, MAX_PEDESTRIANS, null, false)
+		_ped_leg_r_mm = _create_mm_node("PedLegR", leg_r_m, MAX_PEDESTRIANS, null, false)
+	else:
+		_ped_body_mm = _create_mm_node("PedBodies", unit_box, MAX_PEDESTRIANS, ped_mat, true)
+		_ped_head_mm = _create_mm_node("PedHeads", unit_sphere, MAX_PEDESTRIANS, ped_mat, true)
+		_ped_leg_l_mm = _create_mm_node("PedLegL", unit_box, MAX_PEDESTRIANS, ped_leg_mat, false)
+		_ped_leg_r_mm = _create_mm_node("PedLegR", unit_box, MAX_PEDESTRIANS, ped_leg_mat, false)
 
-	# Vehicle materials
+	_ped_mmi_nodes.clear()
+	for pname in ["PedBodies", "PedHeads", "PedLegL", "PedLegR"]:
+		var pmmi := get_node_or_null(pname) as MultiMeshInstance3D
+		if pmmi != null:
+			_ped_mmi_nodes.append(pmmi)
+
+	# Vehicle materials (shared across all 4 classes & day/night emission scaling)
 	var veh_body_mat := StandardMaterial3D.new()
 	veh_body_mat.vertex_color_use_as_albedo = true
-	veh_body_mat.roughness = 0.32
+	veh_body_mat.roughness = 0.30
 	veh_body_mat.metallic = 0.45
 
 	var veh_cabin_mat := StandardMaterial3D.new()
 	veh_cabin_mat.vertex_color_use_as_albedo = true
 	veh_cabin_mat.roughness = 0.16
 	veh_cabin_mat.metallic = 0.62
+
+	var veh_glass_custom := StandardMaterial3D.new()
+	veh_glass_custom.albedo_color = Color(0.08, 0.18, 0.30)
+	veh_glass_custom.roughness = 0.14
+	veh_glass_custom.metallic = 0.65
+	veh_glass_custom.emission_enabled = true
+	veh_glass_custom.emission = Color(0.08, 0.24, 0.38)
+	veh_glass_custom.emission_energy_multiplier = 0.25
+
+	var veh_dark_mat := StandardMaterial3D.new()
+	veh_dark_mat.albedo_color = Color(0.08, 0.09, 0.13)
+	veh_dark_mat.roughness = 0.78
+	veh_dark_mat.metallic = 0.18
 
 	_veh_head_mat = StandardMaterial3D.new()
 	_veh_head_mat.albedo_color = Color(0.88, 0.98, 1.0)
@@ -180,10 +255,28 @@ func _build_multimeshes() -> void:
 	_veh_tail_mat.emission = Color(1.0, 0.22, 0.38)
 	_veh_tail_mat.emission_energy_multiplier = 2.2
 
-	_veh_body_mm = _create_mm_node("VehChassis", unit_box, MAX_VEHICLES, veh_body_mat, true)
-	_veh_cabin_mm = _create_mm_node("VehCabin", unit_box, MAX_VEHICLES, veh_cabin_mat, true)
-	_veh_head_mm = _create_mm_node("VehHeadlights", unit_box, MAX_VEHICLES, _veh_head_mat, false)
-	_veh_tail_mm = _create_mm_node("VehTaillights", unit_box, MAX_VEHICLES, _veh_tail_mat, false)
+	_veh_class_mms.clear()
+	_use_custom_vehicles = false
+	var custom_v_meshes: Array[Mesh] = []
+	var all_v_ok: bool = true
+	for vt in range(4):
+		var vm: Mesh = AssetRegistry.get_vehicle_mesh(vt)
+		if vm == null:
+			all_v_ok = false
+			break
+		custom_v_meshes.append(_prepare_vehicle_mesh(vm, veh_body_mat, veh_glass_custom, veh_dark_mat))
+
+	if all_v_ok and custom_v_meshes.size() == 4:
+		_use_custom_vehicles = true
+		var class_names: Array[String] = ["VehSedanMM", "VehSuvMM", "VehShuttleMM", "VehVanMM"]
+		var class_caps: Array[int] = [24, 12, 8, 12]
+		for vt in range(4):
+			_veh_class_mms.append(_create_mm_node(class_names[vt], custom_v_meshes[vt], class_caps[vt], null, true))
+	else:
+		_veh_body_mm = _create_mm_node("VehChassis", unit_box, MAX_VEHICLES, veh_body_mat, true)
+		_veh_cabin_mm = _create_mm_node("VehCabin", unit_box, MAX_VEHICLES, veh_cabin_mat, true)
+		_veh_head_mm = _create_mm_node("VehHeadlights", unit_box, MAX_VEHICLES, _veh_head_mat, false)
+		_veh_tail_mm = _create_mm_node("VehTaillights", unit_box, MAX_VEHICLES, _veh_tail_mat, false)
 
 	# Industrial Steam Puffs (soft translucent rising puffs)
 	var steam_mat := StandardMaterial3D.new()
@@ -191,6 +284,7 @@ func _build_multimeshes() -> void:
 	steam_mat.albedo_color = Color(0.82, 0.88, 0.94, 0.34)
 	steam_mat.roughness = 0.92
 	_steam_mm = _create_mm_node("FactorySteam", unit_sphere, MAX_STEAM, steam_mat, false)
+	_steam_mmi_node = get_node_or_null("FactorySteam") as MultiMeshInstance3D
 
 	# Warehouse Autonomous Delivery Drones
 	var drone_body_mat := StandardMaterial3D.new()
@@ -238,8 +332,9 @@ func _init_pools() -> void:
 
 	# Initialize Vehicles (4 classes: Sedan, Executive SUV, Metro Shuttle, Delivery Van)
 	_vehicles.clear()
+	var class_cursors: Array[int] = [0, 0, 0, 0]
 	var sedan_colors: Array[Color] = [
-		Color(0.14, 0.30, 0.48), Color(0.32, 0.16, 0.42), Color(0.12, 0.42, 0.46), Color(0.24, 0.28, 0.36)
+		Color(0.18, 0.42, 0.68), Color(0.46, 0.22, 0.58), Color(0.14, 0.56, 0.60), Color(0.32, 0.38, 0.48)
 	]
 	for i in range(MAX_VEHICLES):
 		var lane_idx: int = i % _road_lanes.size()
@@ -261,32 +356,39 @@ func _init_pools() -> void:
 
 		match vtype:
 			1: # Executive SUV
-				body_col = Color(0.10, 0.12, 0.18)
+				body_col = Color(0.14, 0.17, 0.24)
 				cab_col = Color(0.72, 0.58, 0.22)
 				size_b = Vector3(0.92, 0.42, 2.02)
 				size_c = Vector3(0.82, 0.32, 1.25)
 				spd = _rng.randf_range(8.2, 10.6)
 			2: # Metro Transit Shuttle
-				body_col = Color(0.12, 0.56, 0.62)
+				body_col = Color(0.14, 0.64, 0.72)
 				cab_col = Color(0.75, 0.92, 0.98)
 				size_b = Vector3(0.96, 0.66, 2.75)
 				size_c = Vector3(0.88, 0.26, 2.25)
 				spd = _rng.randf_range(6.4, 7.8)
 			3: # Industrial Delivery Van
-				body_col = Color(0.88, 0.64, 0.18)
+				body_col = Color(0.92, 0.68, 0.20)
 				cab_col = Color(0.86, 0.90, 0.94)
 				size_b = Vector3(0.90, 0.62, 2.10)
 				size_c = Vector3(0.86, 0.22, 1.50)
 				spd = _rng.randf_range(7.0, 8.8)
 
-		_veh_body_mm.set_instance_color(i, body_col)
-		_veh_cabin_mm.set_instance_color(i, cab_col)
+		var class_slot: int = class_cursors[vtype]
+		class_cursors[vtype] = class_slot + 1
+		if _use_custom_vehicles:
+			if class_slot < _veh_class_mms[vtype].instance_count:
+				_veh_class_mms[vtype].set_instance_color(class_slot, body_col)
+		else:
+			_veh_body_mm.set_instance_color(i, body_col)
+			_veh_cabin_mm.set_instance_color(i, cab_col)
 
 		var span_min: float = float(lane["min"])
 		var span_max: float = float(lane["max"])
 		_vehicles.append({
 			"lane_idx": lane_idx,
 			"vtype": vtype,
+			"class_slot": class_slot,
 			"t": _rng.randf_range(span_min, span_max),
 			"base_speed": spd,
 			"cur_speed": spd,
@@ -322,15 +424,31 @@ func set_night_factor(night_0_to_1: float) -> void:
 
 func refresh_from_city_state() -> void:
 	var density_idx: int = AudioManager.env_density if AudioManager != null else 1
-	var density_mult: float = 0.52 if density_idx == 0 else (1.45 if density_idx == 2 else 1.0)
+	var mobile_profile: bool = PlatformManager != null and PlatformManager.is_mobile()
+	_cached_density = density_idx
+	var density_mult: float
+	var ped_vis_end: float
+	if mobile_profile:
+		density_mult = 0.34 if density_idx == 0 else (0.72 if density_idx == 1 else 1.10)
+		ped_vis_end = 54.0 if density_idx == 0 else (74.0 if density_idx == 1 else 102.0)
+	else:
+		density_mult = 0.52 if density_idx == 0 else (1.45 if density_idx == 2 else 1.0)
+		ped_vis_end = 76.0 if density_idx == 0 else (98.0 if density_idx == 1 else 135.0)
+	for pmmi in _ped_mmi_nodes:
+		if is_instance_valid(pmmi):
+			pmmi.visibility_range_end = ped_vis_end
+	if is_instance_valid(_steam_mmi_node):
+		_steam_mmi_node.visibility_range_end = ped_vis_end
 
 	_shop_entrances.clear()
 	_factory_stacks.clear()
 	_warehouse_pads.clear()
 
+	var min_peds: int = 8 if mobile_profile else 12
+	var min_vehs: int = 5 if mobile_profile else 8
 	if demo_mode:
-		_active_ped_count = clampi(int(round(44.0 * density_mult)), 16, MAX_PEDESTRIANS)
-		_active_veh_count = clampi(int(round(24.0 * density_mult)), 10, MAX_VEHICLES)
+		_active_ped_count = clampi(int(round(44.0 * density_mult)), min_peds, MAX_PEDESTRIANS)
+		_active_veh_count = clampi(int(round(24.0 * density_mult)), min_vehs, MAX_VEHICLES)
 		_factory_stacks.append(Vector3(-17.5, 9.8, -10.6))
 		_warehouse_pads.append({"origin": Vector3(-8.5, 6.2, -8.5), "target": Vector3(-8.5, 6.5, 8.5)})
 		_active_steam_count = clampi(int(round(8.0 * density_mult)), 0, MAX_STEAM)
@@ -344,8 +462,8 @@ func refresh_from_city_state() -> void:
 
 	var base_peds: float = lerpf(24.0, 58.0, dev_ratio)
 	var base_vehs: float = lerpf(15.0, 32.0, dev_ratio)
-	_active_ped_count = clampi(int(round(base_peds * density_mult)), 12, MAX_PEDESTRIANS)
-	_active_veh_count = clampi(int(round(base_vehs * density_mult)), 8, MAX_VEHICLES)
+	_active_ped_count = clampi(int(round(base_peds * density_mult)), min_peds, MAX_PEDESTRIANS)
+	_active_veh_count = clampi(int(round(base_vehs * density_mult)), min_vehs, MAX_VEHICLES)
 
 	if AudioManager != null:
 		AudioManager.set_city_activity_level(dev_ratio)
@@ -388,11 +506,19 @@ func _hide_inactive_slots() -> void:
 		_ped_head_mm.set_instance_transform(i, HIDE_XFORM)
 		_ped_leg_l_mm.set_instance_transform(i, HIDE_XFORM)
 		_ped_leg_r_mm.set_instance_transform(i, HIDE_XFORM)
-	for i in range(_active_veh_count, MAX_VEHICLES):
-		_veh_body_mm.set_instance_transform(i, HIDE_XFORM)
-		_veh_cabin_mm.set_instance_transform(i, HIDE_XFORM)
-		_veh_head_mm.set_instance_transform(i, HIDE_XFORM)
-		_veh_tail_mm.set_instance_transform(i, HIDE_XFORM)
+	if _use_custom_vehicles:
+		for i in range(_active_veh_count, MAX_VEHICLES):
+			if i < _vehicles.size():
+				var vt: int = int(_vehicles[i]["vtype"])
+				var cs: int = int(_vehicles[i]["class_slot"])
+				if vt >= 0 and vt < _veh_class_mms.size() and cs < _veh_class_mms[vt].instance_count:
+					_veh_class_mms[vt].set_instance_transform(cs, HIDE_XFORM)
+	else:
+		for i in range(_active_veh_count, MAX_VEHICLES):
+			_veh_body_mm.set_instance_transform(i, HIDE_XFORM)
+			_veh_cabin_mm.set_instance_transform(i, HIDE_XFORM)
+			_veh_head_mm.set_instance_transform(i, HIDE_XFORM)
+			_veh_tail_mm.set_instance_transform(i, HIDE_XFORM)
 	for i in range(_active_steam_count, MAX_STEAM):
 		_steam_mm.set_instance_transform(i, HIDE_XFORM)
 	for i in range(_active_drone_count, MAX_DRONES):
@@ -406,10 +532,14 @@ func get_active_stats() -> Dictionary:
 		"vehicles": _active_veh_count,
 		"steam_puffs": _active_steam_count,
 		"drones": _active_drone_count,
+		"vehicle_source": "blender_glb" if _use_custom_vehicles else "procedural_fallback",
+		"pedestrian_source": "blender_glb" if _use_custom_pedestrians else "procedural_fallback",
 	}
 
 
 func _process(delta: float) -> void:
+	if PlatformManager != null and PlatformManager.is_app_paused():
+		return
 	var dt: float = minf(delta, 0.05)
 	if not demo_mode and GameState.sim_speed == 0:
 		# Pause motion cleanly when player pauses simulation (still feels responsive!)
@@ -418,7 +548,17 @@ func _process(delta: float) -> void:
 	var step: float = dt * speed_scale
 	_sim_time += step
 
-	_update_pedestrians(step)
+	# Low density preset (and Mobile Low/Medium) updates pedestrians on alternating frames (30 Hz) to cut CPU matrix cost
+	var mobile_throttle: bool = PlatformManager != null and PlatformManager.is_mobile() and _cached_density <= 1
+	if _cached_density == 0 or mobile_throttle:
+		_ped_accum_dt += step
+		_ped_skip_toggle = not _ped_skip_toggle
+		if _ped_skip_toggle:
+			_update_pedestrians(_ped_accum_dt)
+			_ped_accum_dt = 0.0
+	else:
+		_update_pedestrians(step + _ped_accum_dt)
+		_ped_accum_dt = 0.0
 	_update_vehicles(step)
 	if _active_steam_count > 0:
 		_update_steam(step)
@@ -437,10 +577,10 @@ func _update_pedestrians(dt: float) -> void:
 		var yaw: float = float(p["yaw"])
 
 		if mode == "plaza":
-			var ang: float = float(p["angle"]) + float(p["dir"]) * (spd / 4.35) * dt
+			var ang: float = float(p["angle"]) + float(p["dir"]) * (spd / 3.35) * dt
 			p["angle"] = ang
-			var rad: float = 4.25 + (0.28 if float(p["dir"]) > 0.0 else -0.28)
-			pos = Vector3(cos(ang) * rad, 0.08, sin(ang) * rad)
+			var rad: float = 3.32 + (0.14 if float(p["dir"]) > 0.0 else -0.14)
+			pos = Vector3(cos(ang) * rad, 0.36, sin(ang) * rad)
 			yaw = atan2(-sin(ang) * float(p["dir"]), cos(ang) * float(p["dir"]))
 		elif mode == "visiting":
 			var rem: float = float(p["visit_timer"]) - dt
@@ -508,18 +648,28 @@ func _update_pedestrians(dt: float) -> void:
 		var swing: float = sin(ph) * 0.52 if walking else 0.0
 		var rot_b := Basis(Vector3.UP, yaw)
 
-		# Torso
-		var body_b: Basis = rot_b.scaled(Vector3(0.28, 0.42 * h_sc, 0.18))
-		_ped_body_mm.set_instance_transform(i, Transform3D(body_b, pos + Vector3(0.0, 0.56 * h_sc + bob, 0.0)))
-		# Head
-		var head_b: Basis = rot_b.scaled(Vector3(0.13, 0.13, 0.13))
-		_ped_head_mm.set_instance_transform(i, Transform3D(head_b, pos + Vector3(0.0, 0.89 * h_sc + bob, 0.0)))
-		# Left & Right Striding Legs
-		var right_v: Vector3 = rot_b.x * 0.07
-		var leg_l_b: Basis = (rot_b * Basis(Vector3.RIGHT, swing)).scaled(Vector3(0.09, 0.34 * h_sc, 0.09))
-		var leg_r_b: Basis = (rot_b * Basis(Vector3.RIGHT, -swing)).scaled(Vector3(0.09, 0.34 * h_sc, 0.09))
-		_ped_leg_l_mm.set_instance_transform(i, Transform3D(leg_l_b, pos - right_v + Vector3(0.0, 0.20 * h_sc, 0.0)))
-		_ped_leg_r_mm.set_instance_transform(i, Transform3D(leg_r_b, pos + right_v + Vector3(0.0, 0.20 * h_sc, 0.0)))
+		if _use_custom_pedestrians:
+			var sc_b: Basis = rot_b.scaled(Vector3.ONE * h_sc)
+			_ped_body_mm.set_instance_transform(i, Transform3D(sc_b, pos + Vector3(0.0, 0.62 * h_sc + bob, 0.0)))
+			_ped_head_mm.set_instance_transform(i, Transform3D(sc_b, pos + Vector3(0.0, 0.96 * h_sc + bob, 0.0)))
+			var hip_off: Vector3 = rot_b.x * (0.082 * h_sc)
+			var leg_l_cb: Basis = (rot_b * Basis(Vector3.RIGHT, swing)).scaled(Vector3.ONE * h_sc)
+			var leg_r_cb: Basis = (rot_b * Basis(Vector3.RIGHT, -swing)).scaled(Vector3.ONE * h_sc)
+			_ped_leg_l_mm.set_instance_transform(i, Transform3D(leg_l_cb, pos - hip_off + Vector3(0.0, 0.40 * h_sc + bob * 0.35, 0.0)))
+			_ped_leg_r_mm.set_instance_transform(i, Transform3D(leg_r_cb, pos + hip_off + Vector3(0.0, 0.40 * h_sc + bob * 0.35, 0.0)))
+		else:
+			# Torso
+			var body_b: Basis = rot_b.scaled(Vector3(0.28, 0.42 * h_sc, 0.18))
+			_ped_body_mm.set_instance_transform(i, Transform3D(body_b, pos + Vector3(0.0, 0.56 * h_sc + bob, 0.0)))
+			# Head
+			var head_b: Basis = rot_b.scaled(Vector3(0.13, 0.13, 0.13))
+			_ped_head_mm.set_instance_transform(i, Transform3D(head_b, pos + Vector3(0.0, 0.89 * h_sc + bob, 0.0)))
+			# Left & Right Striding Legs
+			var right_v: Vector3 = rot_b.x * 0.07
+			var leg_l_b: Basis = (rot_b * Basis(Vector3.RIGHT, swing)).scaled(Vector3(0.09, 0.34 * h_sc, 0.09))
+			var leg_r_b: Basis = (rot_b * Basis(Vector3.RIGHT, -swing)).scaled(Vector3(0.09, 0.34 * h_sc, 0.09))
+			_ped_leg_l_mm.set_instance_transform(i, Transform3D(leg_l_b, pos - right_v + Vector3(0.0, 0.20 * h_sc, 0.0)))
+			_ped_leg_r_mm.set_instance_transform(i, Transform3D(leg_r_b, pos + right_v + Vector3(0.0, 0.20 * h_sc, 0.0)))
 
 
 func _update_vehicles(dt: float) -> void:
@@ -572,19 +722,24 @@ func _update_vehicles(dt: float) -> void:
 			yaw = (PI * 0.5 if dir > 0.0 else -PI * 0.5) - atan2(detour_slope, 1.0) * (1.0 if dir > 0.0 else -1.0)
 
 		var rot := Basis(Vector3.UP, yaw)
-		var sb: Vector3 = v["size_b"]
-		var sc: Vector3 = v["size_c"]
-
-		# Main vehicle body
-		_veh_body_mm.set_instance_transform(i, Transform3D(rot.scaled(sb), pos + Vector3(0.0, sb.y * 0.5, 0.0)))
-		# Upper cabin
-		var cab_off: Vector3 = rot.z * (-0.12) + Vector3(0.0, sb.y + sc.y * 0.45, 0.0)
-		_veh_cabin_mm.set_instance_transform(i, Transform3D(rot.scaled(sc), pos + cab_off))
-		# Glowing front headlights & rear taillights
-		var head_off: Vector3 = rot.z * (sb.z * 0.5 + 0.02) + Vector3(0.0, sb.y * 0.52, 0.0)
-		var tail_off: Vector3 = rot.z * (-sb.z * 0.5 - 0.02) + Vector3(0.0, sb.y * 0.52, 0.0)
-		_veh_head_mm.set_instance_transform(i, Transform3D(rot.scaled(Vector3(sb.x * 0.78, 0.10, 0.06)), pos + head_off))
-		_veh_tail_mm.set_instance_transform(i, Transform3D(rot.scaled(Vector3(sb.x * 0.78, 0.10, 0.06)), pos + tail_off))
+		if _use_custom_vehicles:
+			var vt: int = int(v["vtype"])
+			var cs: int = int(v["class_slot"])
+			if vt >= 0 and vt < _veh_class_mms.size() and cs < _veh_class_mms[vt].instance_count:
+				_veh_class_mms[vt].set_instance_transform(cs, Transform3D(rot, Vector3(pos.x, 0.05, pos.z)))
+		else:
+			var sb: Vector3 = v["size_b"]
+			var sc: Vector3 = v["size_c"]
+			# Main vehicle body
+			_veh_body_mm.set_instance_transform(i, Transform3D(rot.scaled(sb), pos + Vector3(0.0, sb.y * 0.5, 0.0)))
+			# Upper cabin
+			var cab_off: Vector3 = rot.z * (-0.12) + Vector3(0.0, sb.y + sc.y * 0.45, 0.0)
+			_veh_cabin_mm.set_instance_transform(i, Transform3D(rot.scaled(sc), pos + cab_off))
+			# Glowing front headlights & rear taillights
+			var head_off: Vector3 = rot.z * (sb.z * 0.5 + 0.02) + Vector3(0.0, sb.y * 0.52, 0.0)
+			var tail_off: Vector3 = rot.z * (-sb.z * 0.5 - 0.02) + Vector3(0.0, sb.y * 0.52, 0.0)
+			_veh_head_mm.set_instance_transform(i, Transform3D(rot.scaled(Vector3(sb.x * 0.78, 0.10, 0.06)), pos + head_off))
+			_veh_tail_mm.set_instance_transform(i, Transform3D(rot.scaled(Vector3(sb.x * 0.78, 0.10, 0.06)), pos + tail_off))
 
 
 func _update_steam(dt: float) -> void:

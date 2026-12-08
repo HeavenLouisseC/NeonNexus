@@ -2,3 +2,9 @@
 .godot/
 /android/
 /build/
+/builds/
+
+# Blender backup files
+*.blend1
+*.blend2
+*.blend@

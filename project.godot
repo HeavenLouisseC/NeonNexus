@@ -19,6 +19,7 @@ config/icon="res://assets/textures/neon_nexus_icon.png"
 [autoload]
 
 MCPRuntimeServer="*res://addons/godot_mcp_toolkit/runtime/mcp_runtime_server.gd"
+PlatformManager="*res://scripts/core/platform_manager.gd"
 BusinessCatalog="*uid://gr15k0dwrouw"
 AudioManager="*uid://bu42kodltbh18"
 GameState="*uid://bw5wnm6h6ru8t"
@@ -32,6 +33,12 @@ window/size/viewport_width=1600
 window/size/viewport_height=900
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
+window/handheld/orientation=6
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=false
+pointing/emulate_mouse_from_touch=true
 
 [editor_plugins]
 
@@ -113,3 +120,4 @@ cancel_action={
 rendering_device/driver.windows="d3d12"
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
