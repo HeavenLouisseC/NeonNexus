@@ -3,6 +3,7 @@
 /android/
 /build/
 /builds/
+/release/
 
 # Blender backup files
 *.blend1

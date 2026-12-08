@@ -1,0 +1,146 @@
+name: Build & Publish Release
+
+# Triggers on version tags (v1.0.0, etc.) or manual dispatch.
+# Builds the verified Windows x64 Release ZIP + SHA256SUMS.txt using pinned
+# Godot 4.7.2-stable + official export templates on standard GitHub ubuntu-latest.
+#
+# Optional future GitHub Actions secrets for automated Android production signing
+# (never required for Windows releases; skipped safely when unset):
+#   - ANDROID_KEYSTORE_BASE64
+#   - ANDROID_KEYSTORE_USER
+#   - ANDROID_KEYSTORE_PASSWORD
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build (e.g. v1.0.0)"
+        required: true
+        type: string
+      draft:
+        description: "Create GitHub Release as draft"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.7.2-stable"
+  GODOT_TEMPLATE_DIR: "4.7.2.stable"
+  GODOT_MCP_RUNTIME: "0"
+
+jobs:
+  build-windows-release:
+    name: QA, Export Windows x64 & Publish Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve & validate release version tag
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: Invalid semantic version tag: $TAG (expected vX.Y.Z)"
+            exit 1
+          fi
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          grep -q "application/product_version=\"${VER}.0\"" export_presets.cfg || {
+            echo "ERROR: export_presets.cfg Windows product_version does not match ${VER}.0"
+            exit 1
+          }
+          echo "Validated release tag $TAG (version $VER)."
+
+      - name: Download & verify Godot 4.7.2-stable + Export Templates
+        run: |
+          mkdir -p "$HOME/.cache/godot-ci" "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          cd "$HOME/.cache/godot-ci"
+          curl -fSL -o SHA512-SUMS.txt \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/SHA512-SUMS.txt"
+          curl -fSL -o "Godot_v${GODOT_VERSION}_linux.x86_64.zip" \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fSL -o "Godot_v${GODOT_VERSION}_export_templates.tpz" \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          grep "Godot_v${GODOT_VERSION}_linux.x86_64.zip" SHA512-SUMS.txt | sha512sum -c -
+          grep "Godot_v${GODOT_VERSION}_export_templates.tpz" SHA512-SUMS.txt | sha512sum -c -
+          unzip -o "Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          chmod +x "Godot_v${GODOT_VERSION}_linux.x86_64"
+          unzip -o -j "Godot_v${GODOT_VERSION}_export_templates.tpz" \
+            "templates/version.txt" \
+            "templates/windows_release_x86_64.exe" \
+            "templates/windows_release_x86_64_console.exe" \
+            -d "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+
+      - name: Import project & run 36-test QA gate
+        run: |
+          GODOT_BIN="$HOME/.cache/godot-ci/Godot_v${GODOT_VERSION}_linux.x86_64"
+          "$GODOT_BIN" --headless --path . --import --quit
+          PHASE14_MODE=qa "$GODOT_BIN" --headless --path . "res://tests/phase14_benchmark_runner.tscn" | tee qa_output.log
+          grep -q "\[QA_SUMMARY\] passed=36 failed=0 total=36" qa_output.log
+
+      - name: Export Windows x64 Release & package ZIP + SHA256SUMS
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          GODOT_BIN="$HOME/.cache/godot-ci/Godot_v${GODOT_VERSION}_linux.x86_64"
+          mkdir -p builds/windows/release "release/${TAG}/_stage"
+          "$GODOT_BIN" --headless --path . --export-release "Windows Desktop (Release)" "builds/windows/release/NeonNexus.exe"
+          test -s builds/windows/release/NeonNexus.exe
+          test -s builds/windows/release/NeonNexus.pck
+          cp builds/windows/release/NeonNexus.exe "release/${TAG}/_stage/"
+          cp builds/windows/release/NeonNexus.pck "release/${TAG}/_stage/"
+          cp LICENSE "release/${TAG}/_stage/LICENSE.txt"
+          cp docs/releases/WINDOWS_INSTALLATION.md "release/${TAG}/_stage/README.txt"
+          cat <<'EOF' > "release/${TAG}/_stage/THIRD_PARTY_NOTICES.txt"
+          NEON NEXUS: BILLIONAIRE CITY — THIRD-PARTY NOTICES
+          1. Godot Engine 4.7.2-stable (MIT License) & Jolt Physics (MIT License)
+          2. Godot MCP Toolkit v1.1.2 by NPGameDev (MIT License; runtime stub disabled in exported builds)
+          3. All 31 .glb 3D models, procedural audio, and game icon are original project assets.
+          EOF
+          (cd "release/${TAG}/_stage" && zip -r "../NeonNexus-Windows-x64-${TAG}.zip" .)
+          rm -rf "release/${TAG}/_stage"
+          (cd "release/${TAG}" && sha256sum "NeonNexus-Windows-x64-${TAG}.zip" > SHA256SUMS.txt)
+          cat "release/${TAG}/SHA256SUMS.txt"
+
+      - name: Note Android production signing status
+        run: |
+          echo "Android production APK/AAB packaging is skipped unless ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_USER, and ANDROID_KEYSTORE_PASSWORD secrets are configured."
+
+      - name: Upload workflow build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: neon-nexus-release-${{ steps.version.outputs.tag }}
+          path: |
+            release/${{ steps.version.outputs.tag }}/NeonNexus-Windows-x64-${{ steps.version.outputs.tag }}.zip
+            release/${{ steps.version.outputs.tag }}/SHA256SUMS.txt
+
+      - name: Publish or update GitHub Release (on tag push only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          NOTES_FILE="docs/releases/${TAG}.md"
+          if [ ! -f "$NOTES_FILE" ]; then
+            NOTES_FILE="README.md"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists on GitHub; skipping automatic overwrite to preserve published assets and SHA256SUMS.txt."
+          else
+            gh release create "$TAG" \
+              "release/${TAG}/NeonNexus-Windows-x64-${TAG}.zip" \
+              "release/${TAG}/SHA256SUMS.txt" \
+              --title "NEON NEXUS: Billionaire City ${TAG}" \
+              --notes-file "$NOTES_FILE"
+          fi
