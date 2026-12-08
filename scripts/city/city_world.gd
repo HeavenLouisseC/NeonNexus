@@ -25,6 +25,8 @@ var _ghost_node: Node3D = null
 var _ghost_business_id: String = ""
 var _last_ghost_valid: bool = false
 var _pulse_time: float = 0.0
+var _env_unit_box: BoxMesh = null
+var _env_mat_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -136,43 +138,51 @@ func _update_day_night_lighting(hour: float) -> void:
 	dusk_factor = clampf(dusk_factor, 0.0, 1.0)
 
 	var night_top := Color(0.03, 0.05, 0.13)
-	var day_top := Color(0.16, 0.42, 0.72)
-	var dusk_top := Color(0.16, 0.12, 0.34)
+	var day_top := Color(0.24, 0.54, 0.86)
+	var dusk_top := Color(0.18, 0.12, 0.36)
 
 	var night_hor := Color(0.08, 0.14, 0.28)
-	var day_hor := Color(0.56, 0.76, 0.92)
-	var dusk_hor := Color(0.86, 0.36, 0.54)
+	var day_hor := Color(0.68, 0.84, 0.96)
+	var dusk_hor := Color(0.88, 0.38, 0.54)
 
 	if sky_mat != null:
 		sky_mat.sky_top_color = night_top.lerp(day_top, day_curve).lerp(dusk_top, dusk_factor * 0.65)
 		sky_mat.sky_horizon_color = night_hor.lerp(day_hor, day_curve).lerp(dusk_hor, dusk_factor * 0.75)
 		sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.45)
 
-	env.ambient_light_color = Color(0.32, 0.42, 0.66).lerp(Color(0.64, 0.72, 0.82), day_curve).lerp(Color(0.66, 0.42, 0.60), dusk_factor * 0.45)
-	env.ambient_light_energy = lerpf(0.65, 0.84, day_curve)
-	env.fog_light_color = sky_mat.sky_horizon_color.darkened(0.25) if sky_mat != null else Color(0.1, 0.16, 0.28)
+	env.ambient_light_color = Color(0.32, 0.42, 0.66).lerp(Color(0.76, 0.84, 0.92), day_curve).lerp(Color(0.68, 0.44, 0.62), dusk_factor * 0.45)
+	env.ambient_light_energy = lerpf(0.62, 0.96, day_curve)
+	env.fog_light_color = sky_mat.sky_horizon_color.darkened(0.20) if sky_mat != null else Color(0.1, 0.16, 0.28)
 
-	var sun_col: Color = Color(0.52, 0.68, 0.98).lerp(Color(1.0, 0.96, 0.90), day_curve).lerp(Color(1.0, 0.60, 0.44), dusk_factor * 0.7)
+	var sun_col: Color = Color(0.52, 0.68, 0.98).lerp(Color(1.0, 0.98, 0.92), day_curve).lerp(Color(1.0, 0.60, 0.44), dusk_factor * 0.7)
 	_sun_light.light_color = sun_col
-	_sun_light.light_energy = lerpf(0.62, 1.34, day_curve)
+	_sun_light.light_energy = lerpf(0.58, 1.52, day_curve)
 	var sun_pitch: float = lerpf(-32.0, -56.0, day_curve)
 	var sun_yaw: float = lerpf(-80.0, 35.0, clampf((eff_hour - 6.0) / 14.0, 0.0, 1.0))
 	_sun_light.rotation_degrees = Vector3(sun_pitch, sun_yaw, 0.0)
 
 
 func _make_box_mesh(parent: Node3D, size: Vector3, pos: Vector3, color: Color, roughness: float = 0.75, metallic: float = 0.08, emit: Color = Color.BLACK, emit_energy: float = 0.0, shadows: bool = false) -> MeshInstance3D:
+	if _env_unit_box == null:
+		_env_unit_box = BoxMesh.new()
+		_env_unit_box.size = Vector3.ONE
 	var mi := MeshInstance3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	mi.mesh = mesh
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.roughness = roughness
-	mat.metallic = metallic
-	if emit_energy > 0.01:
-		mat.emission_enabled = true
-		mat.emission = emit
-		mat.emission_energy_multiplier = emit_energy
+	mi.mesh = _env_unit_box
+	mi.scale = size
+	var mkey: String = "%s|%.2f|%.2f|%s|%.2f" % [color.to_html(true), roughness, metallic, emit.to_html(false), emit_energy]
+	var mat: StandardMaterial3D
+	if _env_mat_cache.has(mkey):
+		mat = _env_mat_cache[mkey]
+	else:
+		mat = StandardMaterial3D.new()
+		mat.albedo_color = color
+		mat.roughness = roughness
+		mat.metallic = metallic
+		if emit_energy > 0.01:
+			mat.emission_enabled = true
+			mat.emission = emit
+			mat.emission_energy_multiplier = emit_energy
+		_env_mat_cache[mkey] = mat
 	mi.material_override = mat
 	mi.position = pos
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -269,6 +279,24 @@ func _build_city_environment() -> void:
 	for tx in [-43.5, 43.5]:
 		for tz in [-30.0, -14.0, 14.0, 30.0]:
 			_spawn_stylized_tree(env_root, Vector3(tx, 0.0, tz))
+	# Perimeter avenue greenery along North & South rims
+	for tx in [-33.0, -13.0, 13.0, 33.0]:
+		_spawn_stylized_tree(env_root, Vector3(tx, 0.0, 36.2))
+		_spawn_stylized_tree(env_root, Vector3(tx, 0.0, -36.2))
+
+	# Illuminated Crosswalk Zebra Strips around Central Plaza
+	for cw in [-1.8, -0.6, 0.6, 1.8]:
+		_make_box_mesh(env_root, Vector3(0.45, 0.09, 1.3), Vector3(cw, 0.01, 5.2), Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.45, 0.85, 1.0), 0.55)
+		_make_box_mesh(env_root, Vector3(0.45, 0.09, 1.3), Vector3(cw, 0.01, -5.2), Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.45, 0.85, 1.0), 0.55)
+		_make_box_mesh(env_root, Vector3(1.3, 0.09, 0.45), Vector3(5.2, 0.01, cw), Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.95, 0.45, 0.88), 0.55)
+		_make_box_mesh(env_root, Vector3(1.3, 0.09, 0.45), Vector3(-5.2, 0.01, cw), Color(0.75, 0.88, 0.98), 0.4, 0.0, Color(0.95, 0.45, 0.88), 0.55)
+
+	# Harbor Industrial Waterfront Freight Piers & Cranes (NW seawall ambience)
+	for pier_x in [-34.0, -18.0]:
+		_make_box_mesh(env_root, Vector3(4.5, 0.65, 8.0), Vector3(pier_x, -0.5, -43.5), Color(0.14, 0.17, 0.24), 0.8)
+		_make_box_mesh(env_root, Vector3(0.55, 5.4, 0.55), Vector3(pier_x - 1.2, 2.3, -44.2), Color(0.85, 0.62, 0.16), 0.45, 0.35)
+		_make_box_mesh(env_root, Vector3(5.2, 0.45, 0.55), Vector3(pier_x + 0.6, 4.9, -44.2), Color(0.95, 0.72, 0.18), 0.4, 0.35)
+		_make_box_mesh(env_root, Vector3(0.35, 0.35, 0.35), Vector3(pier_x - 1.2, 5.25, -44.2), Color(1.0, 0.75, 0.18), 0.2, 0.0, Color(1.0, 0.75, 0.18), 1.8)
 
 	# 7. District Floating Name Labels in World Space
 	_add_district_marker(env_root, "NEON QUARTER", Vector3(-23.0, 0.35, 36.2), Color(0.0, 0.92, 1.0))
@@ -289,17 +317,11 @@ func _spawn_stylized_tree(parent: Node3D, pos: Vector3) -> void:
 	_make_box_mesh(parent, Vector3(1.1, 0.35, 1.1), pos + Vector3(0.0, 0.18, 0.0), Color(0.16, 0.20, 0.26), 0.7)
 	_make_box_mesh(parent, Vector3(0.28, 1.2, 0.28), pos + Vector3(0.0, 0.8, 0.0), Color(0.32, 0.22, 0.16), 0.9)
 	var crown := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.95
-	sm.height = 1.9
-	sm.radial_segments = 8
-	sm.rings = 5
-	crown.mesh = sm
-	var cmat := StandardMaterial3D.new()
-	cmat.albedo_color = Color(0.14, 0.54, 0.42)
-	cmat.roughness = 0.75
-	crown.material_override = cmat
+	crown.mesh = BuildingMeshBuilder._get_unit_sphere()
+	crown.scale = Vector3(0.95, 0.95, 0.95)
+	crown.material_override = BuildingMeshBuilder._mat(Color(0.14, 0.56, 0.44), 0.05, 0.75)
 	crown.position = pos + Vector3(0.0, 2.0, 0.0)
+	crown.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(crown)
 
 

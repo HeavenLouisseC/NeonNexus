@@ -17,6 +17,7 @@ var _pop_lbl: Label
 var _rp_lbl: Label
 var _stage_lbl: Label
 var _clock_lbl: Label
+var _event_btn: Button
 
 var _speed_buttons: Dictionary = {}
 var _dock_buttons: Dictionary = {}
@@ -83,6 +84,15 @@ func _build_ui() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_hb.add_child(spacer)
+
+	# Active Market Event Pill (visible only during active events; clicks open Overview)
+	_event_btn = Button.new()
+	_event_btn.name = "EventPill"
+	_event_btn.visible = false
+	_event_btn.custom_minimum_size = Vector2(0, 28)
+	UITheme.style_button(_event_btn, UITheme.PURPLE, true, 11)
+	_event_btn.pressed.connect(func(): _open_dock_tab("overview"))
+	top_hb.add_child(_event_btn)
 
 	# Clock + Simulation Speed Controls
 	var clock_vb := VBoxContainer.new()
@@ -180,15 +190,15 @@ func _build_ui() -> void:
 	inspector_panel.open_construction_requested.connect(func(): _open_dock_tab("construction"))
 	root.add_child(inspector_panel)
 
-	# === 5. TOAST NOTIFICATIONS (Top-Right) ===
+	# === 5. TOAST NOTIFICATIONS (Top-Center — never overlaps Inspector or Left Drawer!) ===
 	toast_manager = ToastManager.new()
 	toast_manager.name = "ToastManager"
-	toast_manager.anchor_left = 1.0
-	toast_manager.anchor_right = 1.0
+	toast_manager.anchor_left = 0.5
+	toast_manager.anchor_right = 0.5
 	toast_manager.anchor_top = 0.0
-	toast_manager.offset_left = -334.0
-	toast_manager.offset_right = -14.0
-	toast_manager.offset_top = 78.0
+	toast_manager.offset_left = -180.0
+	toast_manager.offset_right = 180.0
+	toast_manager.offset_top = 74.0
 	root.add_child(toast_manager)
 
 	# === 6. ONBOARDING QUICK-START CARD (Bottom-Left) ===
@@ -198,8 +208,8 @@ func _build_ui() -> void:
 	_onboarding_card.anchor_top = 1.0
 	_onboarding_card.anchor_bottom = 1.0
 	_onboarding_card.offset_left = 14.0
-	_onboarding_card.offset_top = -238.0
-	_onboarding_card.offset_right = 314.0
+	_onboarding_card.offset_top = -196.0
+	_onboarding_card.offset_right = 318.0
 	_onboarding_card.offset_bottom = -74.0
 	UITheme.style_panel(_onboarding_card, Color(0.05, 0.10, 0.18, 0.92), UITheme.CYAN, 9, 12, 10)
 	var ovb := VBoxContainer.new()
@@ -315,6 +325,7 @@ func _connect_signals() -> void:
 	GameState.building_upgraded.connect(func(_p: String, _l: int): _refresh_onboarding())
 	GameState.plot_purchased.connect(func(_p: String): _refresh_onboarding())
 	GameState.objective_updated.connect(_update_dock_highlights)
+	GameState.market_event_changed.connect(func(_e: Dictionary): _refresh_event_pill())
 	GameState.game_loaded.connect(func():
 		_refresh_hud()
 		_refresh_onboarding()
@@ -334,19 +345,40 @@ func _on_time_updated(d: int, h: float) -> void:
 func _on_placement_changed(business_id: String) -> void:
 	if business_id.is_empty():
 		_placement_banner.visible = false
+		if toast_manager != null:
+			toast_manager.offset_top = 74.0
 		return
 	var def: BusinessDefinition = BusinessCatalog.get_definition(business_id)
 	if def == null:
 		_placement_banner.visible = false
+		if toast_manager != null:
+			toast_manager.offset_top = 74.0
 		return
 	var cost: float = GameState.get_effective_construction_cost(def)
 	_placement_lbl.text = "Placing: %s (%s) — Left-click a green plot to construct" % [def.display_name, FormatUtils.money(cost)]
 	_placement_banner.visible = true
+	if toast_manager != null:
+		toast_manager.offset_top = 122.0
+
+
+func _refresh_event_pill() -> void:
+	if _event_btn == null:
+		return
+	var ev: Dictionary = GameState.active_event
+	if ev.is_empty():
+		_event_btn.visible = false
+		return
+	_event_btn.text = "EVENT: %s (%dd)" % [str(ev.get("title", "")), int(ev.get("remaining_days", 1))]
+	_event_btn.tooltip_text = str(ev.get("desc", ""))
+	var is_warn: bool = (str(ev.get("kind", "")) == "warning")
+	UITheme.style_button(_event_btn, UITheme.AMBER if is_warn else UITheme.PURPLE, true, 11)
+	_event_btn.visible = true
 
 
 func _refresh_hud() -> void:
 	var snap: Dictionary = GameState.last_economy_snapshot
 	_cash_lbl.text = FormatUtils.money(GameState.cash)
+	_cash_lbl.add_theme_color_override("font_color", UITheme.GOLD if GameState.cash >= 0.0 else UITheme.ROSE)
 	var rev: float = float(snap.get("revenue", 0.0))
 	var daily_exp: float = float(snap.get("expenses", 0.0))
 	var net: float = float(snap.get("net_profit", 0.0))
@@ -364,6 +396,7 @@ func _refresh_hud() -> void:
 	_on_time_updated(GameState.day, GameState.hour)
 	_refresh_speed_buttons()
 	_update_dock_highlights()
+	_refresh_event_pill()
 
 
 func _refresh_speed_buttons() -> void:
@@ -393,10 +426,10 @@ func _refresh_onboarding() -> void:
 	for c in _onboarding_list.get_children():
 		c.queue_free()
 	var steps: Array[Dictionary] = [
-		{"done": step1, "txt": "1. Click your green Starter Plot & build a shop"},
-		{"done": step2, "txt": "2. Hire 2 employees (Inspector -> +Quick Hire)"},
-		{"done": step3, "txt": "3. Upgrade a business to Level 2 architecture"},
-		{"done": step4, "txt": "4. Buy an adjacent plot & build a 2nd venture"},
+		{"done": step1, "txt": "1. Build your first shop on the green plot"},
+		{"done": step2, "txt": "2. Hire 2 workers (click +Quick Hire)"},
+		{"done": step3, "txt": "3. Upgrade a building to Level 2"},
+		{"done": step4, "txt": "4. Buy an adjacent plot & expand"},
 	]
 	for st in steps:
 		var done: bool = bool(st["done"])

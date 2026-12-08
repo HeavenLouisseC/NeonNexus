@@ -58,6 +58,7 @@ func setup(p_plot_id: String, p_business_id: String, p_level: int, animate_spawn
 func rebuild_visuals(new_level: int, animate: bool = true) -> void:
 	current_level = new_level
 	for child in _visual_root.get_children():
+		_visual_root.remove_child(child)
 		child.queue_free()
 	_holo_rotor = null
 

@@ -4,9 +4,11 @@ extends Node
 ## All HUD, Building Inspector, Economy Report, and test statistics derive directly from here.
 
 var _last_whole_hour: int = 8
+var _last_emitted_hour: float = -1.0
 var _accum_day_revenue: float = 0.0
 var _accum_day_expenses: float = 0.0
 var _accum_day_rp: float = 0.0
+var _crisis_alerted: bool = false
 
 
 func _ready() -> void:
@@ -18,17 +20,21 @@ func _ready() -> void:
 
 func _on_game_reset() -> void:
 	_last_whole_hour = int(floor(GameState.hour))
+	_last_emitted_hour = -1.0
 	_accum_day_revenue = 0.0
 	_accum_day_expenses = 0.0
 	_accum_day_rp = 0.0
+	_crisis_alerted = false
 	recalculate_snapshot()
 
 
 func _on_game_loaded() -> void:
 	_last_whole_hour = int(floor(GameState.hour))
+	_last_emitted_hour = -1.0
 	_accum_day_revenue = 0.0
 	_accum_day_expenses = 0.0
 	_accum_day_rp = 0.0
+	_crisis_alerted = (GameState.cash < 0.0)
 	recalculate_snapshot()
 
 
@@ -52,7 +58,10 @@ func _process(delta: float) -> void:
 			current_whole_hour -= 24
 			_complete_day()
 
-	GameState.time_updated.emit(GameState.day, GameState.hour)
+	# Throttle time_updated emissions to ~3-minute intervals instead of every 60fps frame
+	if _last_emitted_hour < 0.0 or absf(GameState.hour - _last_emitted_hour) >= 0.05:
+		_last_emitted_hour = GameState.hour
+		GameState.time_updated.emit(GameState.day, GameState.hour)
 
 
 func _process_hour_tick(completed_hour: int) -> void:
@@ -71,6 +80,17 @@ func _process_hour_tick(completed_hour: int) -> void:
 		GameState.force_deduct_cash(hourly_exp, true)
 	if hourly_rp > 0.0:
 		GameState.add_research_points(hourly_rp)
+
+	# Cash-flow crisis safeguard notification when cash drops negative
+	if GameState.cash < 0.0 and not _crisis_alerted:
+		_crisis_alerted = true
+		GameState.push_notification(
+			"Cash Flow Deficit!",
+			"Balance is negative (%s). Staff underperforming shops, reduce idle wages, or tap Nexus Credit Bank." % FormatUtils.money(GameState.cash),
+			"warning"
+		)
+	elif GameState.cash >= 500.0:
+		_crisis_alerted = false
 
 	# Update per-building cumulative earnings & trigger floating 3D cash indicators every 6 hours
 	var show_popups: bool = (completed_hour % 6 == 0)
@@ -175,7 +195,7 @@ func compute_city_factors() -> Dictionary:
 	var supply_output: float = 0.0
 	var supply_demand: float = 0.0
 	var logistics_bonus: float = ProgressionManager.get_logistics_research_bonus()
-	var automation_floor: float = 0.28 + ProgressionManager.get_automation_floor_research()
+	var automation_floor: float = EconomyConfig.BASE_AUTOMATION_FLOOR + ProgressionManager.get_automation_floor_research()
 	var finance_synergy: float = 0.0
 	var retail_food_count: int = 0
 
@@ -188,40 +208,40 @@ func compute_city_factors() -> Dictionary:
 		if def.supply_output > 0.0:
 			supply_output += def.supply_output * float(lv)
 		if def.category == "Retail" or def.category == "Food":
-			supply_demand += def.production_capacity * 0.14 * float(lv)
+			supply_demand += def.production_capacity * EconomyConfig.SUPPLY_DEMAND_FACTOR * float(lv)
 			retail_food_count += 1
 		if def.logistics_bonus > 0.0:
 			logistics_bonus += def.logistics_bonus * float(lv)
 		if def.automation_bonus > 0.0:
 			automation_floor += def.automation_bonus * float(lv)
 		if def.finance_bonus > 0.0:
-			finance_synergy += def.finance_bonus * (1.0 + float(lv - 1) * 0.35)
+			finance_synergy += def.finance_bonus * (1.0 + float(lv - 1) * 0.25)
 
-	logistics_bonus = clampf(logistics_bonus, 0.0, 0.75)
-	automation_floor = clampf(automation_floor, 0.25, 0.85)
-	finance_synergy = clampf(finance_synergy, 0.0, 2.50)
+	logistics_bonus = clampf(logistics_bonus, 0.0, EconomyConfig.MAX_LOGISTICS_BONUS)
+	automation_floor = clampf(automation_floor, EconomyConfig.BASE_AUTOMATION_FLOOR, EconomyConfig.MAX_AUTOMATION_FLOOR)
+	finance_synergy = clampf(finance_synergy, 0.0, EconomyConfig.MAX_FINANCE_SYNERGY)
 
 	# Customer demand scales organically with city population, Stage 6 prestige, marketing research, and market events
-	var pop_factor: float = 0.88 + clampf(float(pop) / 1400.0, 0.0, 0.95)
+	var pop_factor: float = EconomyConfig.DEMAND_BASE + clampf(float(pop) / EconomyConfig.DEMAND_POP_DIVISOR, 0.0, EconomyConfig.DEMAND_POP_CAP)
 	var event_demand: float = float(GameState.active_event.get("demand_mod", 0.0))
-	var stage6_bonus: float = 0.25 if GameState.current_stage >= 6 else 0.0
-	var demand_mult: float = maxf(0.55, pop_factor + ProgressionManager.get_demand_research_bonus() + event_demand + stage6_bonus)
+	var stage6_bonus: float = EconomyConfig.STAGE6_DEMAND_BONUS if GameState.current_stage >= 6 else 0.0
+	var demand_mult: float = maxf(EconomyConfig.DEMAND_MIN, pop_factor + ProgressionManager.get_demand_research_bonus() + event_demand + stage6_bonus)
 
 	# Supply chain health for Retail & Food
 	var supply_ratio: float = 1.0
 	var supply_bottleneck: bool = false
 	if supply_demand > 0.0:
 		if retail_food_count <= 2 and supply_output <= 0.0:
-			supply_ratio = 0.94 # Gentle early-game startup grace
+			supply_ratio = EconomyConfig.SUPPLY_GRACE_RATIO # Gentle early-game startup grace
 		else:
 			var coverage: float = supply_output / maxf(1.0, supply_demand)
-			if coverage < 0.55:
-				supply_ratio = lerpf(0.76, 0.95, coverage / 0.55)
+			if coverage < EconomyConfig.SUPPLY_BOTTLENECK_THRESHOLD:
+				supply_ratio = lerpf(0.76, 0.95, coverage / EconomyConfig.SUPPLY_BOTTLENECK_THRESHOLD)
 				supply_bottleneck = (retail_food_count >= 3)
 			else:
-				supply_ratio = clampf(0.95 + (coverage - 0.55) * 0.32, 0.95, 1.35)
+				supply_ratio = clampf(0.95 + (coverage - EconomyConfig.SUPPLY_BOTTLENECK_THRESHOLD) * 0.28, 0.95, EconomyConfig.SUPPLY_MAX_BONUS_RATIO)
 
-	var supply_cost_discount: float = clampf(supply_output / maxf(80.0, supply_demand * 2.5), 0.0, 0.30)
+	var supply_cost_discount: float = clampf(supply_output / maxf(80.0, supply_demand * 2.5), 0.0, EconomyConfig.SUPPLY_MAX_COST_DISCOUNT)
 
 	return {
 		"population": pop,
@@ -269,7 +289,7 @@ func calculate_building_financials(plot_id: String, city_factors: Dictionary = {
 			staff_eff = auto_floor
 		else:
 			var avg_prod: float = (prod_sum / float(assigned_count)) + ProgressionManager.get_staff_productivity_bonus()
-			var coverage: float = minf(1.25, float(assigned_count) / float(req_emp))
+			var coverage: float = minf(EconomyConfig.MAX_STAFF_COVERAGE_RATIO, float(assigned_count) / float(req_emp))
 			staff_eff = maxf(auto_floor, coverage * avg_prod)
 
 	# 2. Supply & Logistics Efficiency
@@ -312,7 +332,7 @@ func calculate_building_financials(plot_id: String, city_factors: Dictionary = {
 
 	var maint: float = def.base_maintenance * def.get_level_maint_mult(lv) * cost_env_mult
 	var res_cost: float = def.base_resource_cost * def.get_level_revenue_mult(lv) * (1.0 - res_disc) * cost_env_mult * clampf(staff_eff, 0.35, 1.4)
-	var prop_tax: float = float(plot_data.get("price", 0.0)) * 0.012
+	var prop_tax: float = float(plot_data.get("price", 0.0)) * EconomyConfig.PROPERTY_TAX_RATE
 	var daily_expenses: float = maint + res_cost + total_salaries + prop_tax
 	var daily_profit: float = daily_revenue - daily_expenses
 

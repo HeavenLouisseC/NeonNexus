@@ -27,7 +27,7 @@ Start as a small entrepreneur with `$18,000` and a single downtown parcel in **N
   - **Technology**: Research Laboratory, Software Studio, Robotics Factory, Technology HQ
   - **Financial**: Nexus Bank, Investment Firm, Corporate HQ
   - **Civic**: Neon Residence (expands city population & workforce capacity)
-- **Real Simulation Formulas**: Revenue, maintenance, production/ingredient costs, employee wages, property upkeep, customer demand, supply chain coverage, logistics bonuses, automation floor, district specialization, and loan interest all compute from live state.
+- **Centralized Economy Balance (`EconomyConfig`)**: Revenue, maintenance, production/ingredient costs, employee wages, property upkeep, customer demand, supply chain coverage, logistics/automation/finance synergy caps, flagship landmark caps (`Tech HQ`, `Investment Firm`, `Corporate HQ`), unstaffed-loss pressure (making staffing genuinely meaningful), cash-deficit alerts, and tapered rival valuations are all tuned from [economy_config.gd](file:///c:/Users/ASUS/Documents/GitHub/NeonNexus/scripts/economy/economy_config.gd).
 - **Live 2D Financial Chart**: Custom-drawn daily Revenue, Expenses, and Net Profit history graph plus full P&L statement and **Nexus Credit Bank** loans.
 
 ### Workforce, Progression, Events & Rivals

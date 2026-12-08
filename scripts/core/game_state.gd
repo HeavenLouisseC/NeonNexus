@@ -197,8 +197,9 @@ func _init_rivals() -> void:
 			"id": "apex_retail",
 			"name": "Apex Retail Group",
 			"sector": "Retail",
+			"base_valuation": 85000.0,
 			"valuation": 85000.0,
-			"growth_rate": 0.035,
+			"growth_rate": 0.025,
 			"acquired": false,
 			"buyout_bonus": 0.15,
 		},
@@ -206,8 +207,9 @@ func _init_rivals() -> void:
 			"id": "vanguard_ind",
 			"name": "Vanguard Logistics",
 			"sector": "Industrial",
+			"base_valuation": 420000.0,
 			"valuation": 420000.0,
-			"growth_rate": 0.04,
+			"growth_rate": 0.028,
 			"acquired": false,
 			"buyout_bonus": 0.18,
 		},
@@ -215,8 +217,9 @@ func _init_rivals() -> void:
 			"id": "helios_cap",
 			"name": "Helios Capital Corp",
 			"sector": "Financial",
+			"base_valuation": 3200000.0,
 			"valuation": 3200000.0,
-			"growth_rate": 0.045,
+			"growth_rate": 0.030,
 			"acquired": false,
 			"buyout_bonus": 0.22,
 		},
@@ -369,6 +372,8 @@ func can_construct_on_plot(plot_id: String, business_id: String) -> Dictionary:
 		return {"ok": false, "reason": "Requires Stage %d." % def.unlock_stage}
 	if not def.required_research.is_empty() and not has_research(def.required_research):
 		return {"ok": false, "reason": "Requires research: %s." % def.required_research}
+	if def.max_instances > 0 and count_buildings_of_type(business_id) >= def.max_instances:
+		return {"ok": false, "reason": "Landmark limit reached (%d/%d)." % [def.max_instances, def.max_instances]}
 	var effective_cost: float = get_effective_construction_cost(def)
 	if not can_afford(effective_cost):
 		return {"ok": false, "reason": "Need %s." % FormatUtils.money(effective_cost)}
@@ -468,7 +473,7 @@ func demolish_building(plot_id: String) -> bool:
 	var def: BusinessDefinition = BusinessCatalog.get_definition(str(bdata["business_id"]))
 	var refund: float = 0.0
 	if def != null:
-		refund = round(def.get_valuation(int(bdata["level"])) * 0.45 / 50.0) * 50.0
+		refund = round(def.get_valuation(int(bdata["level"])) * EconomyConfig.DEMOLISH_SALVAGE_RATIO / 50.0) * 50.0
 	# Unassign employees cleanly
 	var changed_emp: bool = false
 	for emp in employees:
@@ -534,13 +539,14 @@ func refresh_candidates(emit_sig: bool = true) -> void:
 		var role: String = ROLES[randi() % ROLES.size()]
 		var salary: float = round((95.0 + float(skill - 1) * 65.0 + randf_range(-10.0, 15.0)) / 5.0) * 5.0
 		var hire_cost: float = round((180.0 + float(skill - 1) * 280.0) / 10.0) * 10.0
+		var productivity: float = 1.0 + float(skill - 1) * EconomyConfig.SKILL_PRODUCTIVITY_STEP
 		candidates.append({
 			"candidate_id": "cand_%d_%d" % [day, i],
 			"name": "%s %s" % [fname, lname],
 			"role": role,
 			"skill": skill,
 			"salary": salary,
-			"productivity": 1.0 + float(skill - 1) * 0.18,
+			"productivity": productivity,
 			"hire_cost": hire_cost,
 		})
 	if emit_sig:
@@ -655,7 +661,7 @@ func train_employee(emp_id: String) -> bool:
 				AudioManager.play("error")
 				return false
 			emp["skill"] = sk + 1
-			emp["productivity"] = 1.0 + float(sk) * 0.18
+			emp["productivity"] = 1.0 + float(sk) * EconomyConfig.SKILL_PRODUCTIVITY_STEP
 			emp["salary"] = round(float(emp["salary"]) * 1.18 / 5.0) * 5.0
 			total_employees_trained += 1
 			AudioManager.play("upgrade")
@@ -683,12 +689,12 @@ func get_max_loan() -> float:
 
 
 func get_daily_loan_interest_rate() -> float:
-	var base_rate: float = 0.018 # 1.8% per day
+	var base_rate: float = EconomyConfig.BASE_LOAN_INTEREST_DAILY
 	# Banks and Financial research reduce interest
 	var banks: int = count_buildings_of_type("bank")
 	base_rate -= float(banks) * 0.0025
 	base_rate -= float(_get_progression_mod("get_loan_rate_reduction", 0.0))
-	return maxf(0.004, base_rate)
+	return maxf(EconomyConfig.MIN_LOAN_INTEREST_DAILY, base_rate)
 
 
 func take_loan(amount: float) -> bool:
@@ -739,7 +745,7 @@ func get_business_assets_value() -> float:
 func get_total_valuation() -> float:
 	# Empire Net Worth = Cash + Assets + Capitalized Daily Profit (8x) - Debt
 	var daily_profit: float = maxf(0.0, float(last_economy_snapshot.get("net_profit", 0.0)))
-	return maxf(0.0, cash + get_business_assets_value() + daily_profit * 6.0 - loan_balance)
+	return maxf(0.0, cash + get_business_assets_value() + daily_profit * EconomyConfig.CAPITALIZED_PROFIT_VALUATION_MULT - loan_balance)
 
 
 func count_buildings_of_type(business_id: String) -> int:

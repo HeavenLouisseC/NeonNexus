@@ -15,11 +15,13 @@ var _dirty_timer: float = 0.0
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(325, 0)
+	clip_contents = true
 	UITheme.style_panel(self, UITheme.BG_PANEL, UITheme.BORDER_GLOW, 10, 14, 12)
 	visible = false
 
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(_scroll)
 
@@ -44,8 +46,10 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not visible or not _dirty:
 		return
+	if Input.get_mouse_button_mask() != 0:
+		return
 	_dirty_timer += delta
-	if _dirty_timer >= 1.2:
+	if _dirty_timer >= 1.4:
 		_dirty_timer = 0.0
 		_dirty = false
 		_refresh_if_visible()
@@ -74,21 +78,30 @@ func _refresh_if_visible() -> void:
 
 func _clear() -> void:
 	for child in _content.get_children():
+		_content.remove_child(child)
 		child.queue_free()
 
 
 func _add_header(title: String, subtitle: String, accent: Color) -> void:
 	var hb := HBoxContainer.new()
+	hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var tvb := VBoxContainer.new()
 	tvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tvb.add_theme_constant_override("separation", 1)
-	tvb.add_child(UITheme.make_label(title, 16, accent))
-	tvb.add_child(UITheme.make_label(subtitle, 11, UITheme.TEXT_DIM))
+	var t_lbl := UITheme.make_label(title, 16, accent)
+	t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	t_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var s_lbl := UITheme.make_label(subtitle, 11, UITheme.TEXT_DIM)
+	s_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tvb.add_child(t_lbl)
+	tvb.add_child(s_lbl)
 	hb.add_child(tvb)
 
 	var close_btn := Button.new()
 	close_btn.text = "X"
 	close_btn.custom_minimum_size = Vector2(30, 28)
+	close_btn.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	UITheme.style_button(close_btn, UITheme.ROSE, false, 12)
 	close_btn.pressed.connect(func():
 		AudioManager.play("click")
@@ -101,10 +114,15 @@ func _add_header(title: String, subtitle: String, accent: Color) -> void:
 
 func _add_kv(parent: Node, key: String, val: String, val_col: Color = UITheme.TEXT_MAIN) -> void:
 	var hb := HBoxContainer.new()
+	hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.add_theme_constant_override("separation", 8)
 	var kl := UITheme.make_label(key, 12, UITheme.TEXT_DIM)
 	kl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	hb.add_child(kl)
-	hb.add_child(UITheme.make_label(val, 12, val_col, HORIZONTAL_ALIGNMENT_RIGHT))
+	var vl := UITheme.make_label(val, 12, val_col, HORIZONTAL_ALIGNMENT_RIGHT)
+	vl.size_flags_horizontal = Control.SIZE_SHRINK_END
+	hb.add_child(vl)
 	parent.add_child(hb)
 
 
@@ -160,10 +178,21 @@ func _build_purchasable_plot_inspector(plot_id: String, p: Dictionary, dinfo: Di
 	var price: float = float(p["price"])
 	var desc := UITheme.make_label("Acquire this commercial parcel to construct new businesses and expand your skyline.", 12, UITheme.TEXT_DIM)
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content.add_child(desc)
 
-	_add_kv(_content, "Land Price", FormatUtils.money(price), UITheme.GOLD)
-	_add_kv(_content, "District Bonus", str(dinfo.get("description", "")), dcol)
+	var info_card := PanelContainer.new()
+	UITheme.style_panel(info_card, UITheme.BG_CARD, UITheme.BORDER_SUBTLE, 8, 10, 8)
+	var ivb := VBoxContainer.new()
+	ivb.add_theme_constant_override("separation", 4)
+	info_card.add_child(ivb)
+	_add_kv(ivb, "Land Price", FormatUtils.money(price), UITheme.GOLD)
+	_add_kv(ivb, "District Bonus", "+%d%% %s" % [int(float(dinfo.get("bonus_pct", 0.0)) * 100.0), str(dinfo.get("bonus_category", ""))], dcol)
+	var perk := UITheme.make_label(str(dinfo.get("description", "")), 11, UITheme.TEXT_DIM)
+	perk.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	perk.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ivb.add_child(perk)
+	_content.add_child(info_card)
 
 	var btn := Button.new()
 	btn.text = "Purchase Plot (%s)" % FormatUtils.money(price)
@@ -314,7 +343,10 @@ func _build_business_inspector(plot_id: String, district_name: String) -> void:
 		var disc: float = ProgressionManager.get_construction_discount()
 		var up_cost: float = round(def.get_upgrade_cost(lv) * (1.0 - disc) / 50.0) * 50.0
 		var next_ratio: float = def.get_level_revenue_mult(lv + 1) / def.get_level_revenue_mult(lv)
-		var up_hint := UITheme.make_label("Lv.%d expands architecture & boosts revenue ~+%d%%!" % [lv + 1, int(round((next_ratio - 1.0) * 100.0))], 11, UITheme.TEXT_DIM)
+		var next_req: int = def.get_required_employees(lv + 1)
+		var delta_emp: int = next_req - s_req
+		var staff_note: String = " • Needs %d staff (+%d)" % [next_req, delta_emp] if delta_emp > 0 else ""
+		var up_hint := UITheme.make_label("Lv.%d: +%d%% base rev%s" % [lv + 1, int(round((next_ratio - 1.0) * 100.0)), staff_note], 11, UITheme.TEXT_DIM)
 		up_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_content.add_child(up_hint)
 
@@ -326,6 +358,35 @@ func _build_business_inspector(plot_id: String, district_name: String) -> void:
 		_content.add_child(up_btn)
 	else:
 		_content.add_child(UITheme.make_badge("MAX LANDMARK ARCHITECTURE (LV.5)", UITheme.GOLD))
+
+	# Assigned Team Mini-Roster right in Inspector (quick 1-click Train without switching menus!)
+	var assigned_emps: Array[Dictionary] = GameState.get_employees_for_plot(plot_id)
+	if not assigned_emps.is_empty():
+		_content.add_child(UITheme.make_divider())
+		_content.add_child(UITheme.make_label("ASSIGNED TEAM (%d)" % assigned_emps.size(), 11, UITheme.CYAN))
+		var max_show: int = mini(4, assigned_emps.size())
+		for i in range(max_show):
+			var emp: Dictionary = assigned_emps[i]
+			var ehb := HBoxContainer.new()
+			ehb.add_theme_constant_override("separation", 6)
+			var sk: int = int(emp["skill"])
+			var el := UITheme.make_label("%s (Lv.%d)" % [str(emp["name"]), sk], 11, UITheme.TEXT_MAIN)
+			el.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			ehb.add_child(el)
+			if sk < 5:
+				var tcost: float = float(sk) * 650.0
+				var tb := Button.new()
+				tb.text = "Train %s" % FormatUtils.money(tcost)
+				tb.disabled = not GameState.can_afford(tcost)
+				UITheme.style_button(tb, UITheme.GOLD, false, 10)
+				var cap_eid: String = str(emp["id"])
+				tb.pressed.connect(func(): GameState.train_employee(cap_eid))
+				ehb.add_child(tb)
+			else:
+				ehb.add_child(UITheme.make_badge("MAX", UITheme.GOLD))
+			_content.add_child(ehb)
+		if assigned_emps.size() > max_show:
+			_content.add_child(UITheme.make_label("+%d more in Employees tab..." % (assigned_emps.size() - max_show), 10, UITheme.TEXT_DIM))
 
 	# Synergy note
 	var syn := UITheme.make_label("Synergy: " + def.synergy_hint, 11, UITheme.TEXT_DIM)

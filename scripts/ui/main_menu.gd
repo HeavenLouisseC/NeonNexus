@@ -49,9 +49,9 @@ func _build_menu_ui() -> void:
 	hero.anchor_top = 0.5
 	hero.anchor_bottom = 0.5
 	hero.offset_left = 54.0
-	hero.offset_right = 490.0
-	hero.offset_top = -275.0
-	hero.offset_bottom = 275.0
+	hero.offset_right = 486.0
+	hero.offset_top = -236.0
+	hero.offset_bottom = 236.0
 	UITheme.style_panel(hero, Color(0.05, 0.08, 0.15, 0.90), UITheme.BORDER_GLOW, 14, 28, 26)
 	root.add_child(hero)
 
