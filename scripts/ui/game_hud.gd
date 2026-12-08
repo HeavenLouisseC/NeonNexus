@@ -17,6 +17,7 @@ var _pop_lbl: Label
 var _rp_lbl: Label
 var _stage_lbl: Label
 var _clock_lbl: Label
+var _event_btn: Button
 
 var _speed_buttons: Dictionary = {}
 var _dock_buttons: Dictionary = {}
@@ -24,6 +25,11 @@ var _placement_banner: PanelContainer
 var _placement_lbl: Label
 var _onboarding_card: PanelContainer
 var _onboarding_list: VBoxContainer
+var _celebration_banner: PanelContainer
+var _celebration_kicker: Label
+var _celebration_title: Label
+var _celebration_desc: Label
+var _celebration_tween: Tween
 
 var inspector_panel: InspectorPanel
 var management_panels: ManagementPanels
@@ -83,6 +89,15 @@ func _build_ui() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_hb.add_child(spacer)
+
+	# Active Market Event Pill (visible only during active events; clicks open Overview)
+	_event_btn = Button.new()
+	_event_btn.name = "EventPill"
+	_event_btn.visible = false
+	_event_btn.custom_minimum_size = Vector2(0, 28)
+	UITheme.style_button(_event_btn, UITheme.PURPLE, true, 11)
+	_event_btn.pressed.connect(func(): _open_dock_tab("overview"))
+	top_hb.add_child(_event_btn)
 
 	# Clock + Simulation Speed Controls
 	var clock_vb := VBoxContainer.new()
@@ -180,15 +195,15 @@ func _build_ui() -> void:
 	inspector_panel.open_construction_requested.connect(func(): _open_dock_tab("construction"))
 	root.add_child(inspector_panel)
 
-	# === 5. TOAST NOTIFICATIONS (Top-Right) ===
+	# === 5. TOAST NOTIFICATIONS (Top-Center — never overlaps Inspector or Left Drawer!) ===
 	toast_manager = ToastManager.new()
 	toast_manager.name = "ToastManager"
-	toast_manager.anchor_left = 1.0
-	toast_manager.anchor_right = 1.0
+	toast_manager.anchor_left = 0.5
+	toast_manager.anchor_right = 0.5
 	toast_manager.anchor_top = 0.0
-	toast_manager.offset_left = -334.0
-	toast_manager.offset_right = -14.0
-	toast_manager.offset_top = 78.0
+	toast_manager.offset_left = -180.0
+	toast_manager.offset_right = 180.0
+	toast_manager.offset_top = 74.0
 	root.add_child(toast_manager)
 
 	# === 6. ONBOARDING QUICK-START CARD (Bottom-Left) ===
@@ -198,8 +213,8 @@ func _build_ui() -> void:
 	_onboarding_card.anchor_top = 1.0
 	_onboarding_card.anchor_bottom = 1.0
 	_onboarding_card.offset_left = 14.0
-	_onboarding_card.offset_top = -238.0
-	_onboarding_card.offset_right = 314.0
+	_onboarding_card.offset_top = -196.0
+	_onboarding_card.offset_right = 318.0
 	_onboarding_card.offset_bottom = -74.0
 	UITheme.style_panel(_onboarding_card, Color(0.05, 0.10, 0.18, 0.92), UITheme.CYAN, 9, 12, 10)
 	var ovb := VBoxContainer.new()
@@ -222,6 +237,32 @@ func _build_ui() -> void:
 	_onboarding_list.add_theme_constant_override("separation", 3)
 	ovb.add_child(_onboarding_list)
 	root.add_child(_onboarding_card)
+
+	# === 6B. ANIMATED ACHIEVEMENT / STAGE CELEBRATION BANNER ===
+	_celebration_banner = PanelContainer.new()
+	_celebration_banner.name = "CelebrationBanner"
+	_celebration_banner.anchor_left = 0.5
+	_celebration_banner.anchor_right = 0.5
+	_celebration_banner.anchor_top = 0.0
+	_celebration_banner.offset_left = -225.0
+	_celebration_banner.offset_right = 225.0
+	_celebration_banner.offset_top = 74.0
+	_celebration_banner.offset_bottom = 148.0
+	_celebration_banner.visible = false
+	_celebration_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UITheme.style_panel(_celebration_banner, Color(0.10, 0.08, 0.04, 0.96), UITheme.GOLD, 10, 16, 10)
+	var cvb := VBoxContainer.new()
+	cvb.alignment = BoxContainer.ALIGNMENT_CENTER
+	cvb.add_theme_constant_override("separation", 2)
+	cvb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_celebration_banner.add_child(cvb)
+	_celebration_kicker = UITheme.make_label("ACHIEVEMENT UNLOCKED", 10, UITheme.GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	_celebration_title = UITheme.make_label("", 16, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_celebration_desc = UITheme.make_label("", 11, UITheme.TEXT_DIM, HORIZONTAL_ALIGNMENT_CENTER)
+	for clbl in [_celebration_kicker, _celebration_title, _celebration_desc]:
+		clbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cvb.add_child(clbl)
+	root.add_child(_celebration_banner)
 
 	# === 7. BOTTOM NAVIGATION DOCK (All 9 Interfaces) ===
 	var dock := PanelContainer.new()
@@ -309,12 +350,19 @@ func _connect_signals() -> void:
 		_refresh_onboarding()
 	)
 	GameState.research_points_changed.connect(func(_r: float): _refresh_hud())
-	GameState.stage_changed.connect(func(_s: int, _i: Dictionary): _refresh_hud())
+	GameState.stage_changed.connect(func(s: int, info: Dictionary):
+		_refresh_hud()
+		_show_celebration("STAGE %d REACHED" % s, str(info.get("title", "")), str(info.get("unlock_summary", "")))
+	)
+	GameState.achievement_unlocked.connect(func(ach: Dictionary):
+		_show_celebration("ACHIEVEMENT UNLOCKED", str(ach.get("title", "")), str(ach.get("desc", "")))
+	)
 	GameState.placement_mode_changed.connect(_on_placement_changed)
 	GameState.building_constructed.connect(func(_p: String, _b: Dictionary): _refresh_onboarding())
 	GameState.building_upgraded.connect(func(_p: String, _l: int): _refresh_onboarding())
 	GameState.plot_purchased.connect(func(_p: String): _refresh_onboarding())
 	GameState.objective_updated.connect(_update_dock_highlights)
+	GameState.market_event_changed.connect(func(_e: Dictionary): _refresh_event_pill())
 	GameState.game_loaded.connect(func():
 		_refresh_hud()
 		_refresh_onboarding()
@@ -331,22 +379,67 @@ func _on_time_updated(d: int, h: float) -> void:
 		_clock_lbl.text = "Day %d  •  %s (%s)" % [d, FormatUtils.format_hour(h), phase]
 
 
+func _show_celebration(kicker: String, title: String, desc: String) -> void:
+	if _celebration_banner == null:
+		return
+	if AudioManager != null and not AudioManager.vfx_enabled:
+		return
+	if _celebration_tween != null and _celebration_tween.is_valid():
+		_celebration_tween.kill()
+	_celebration_kicker.text = kicker
+	_celebration_title.text = title
+	_celebration_desc.text = desc
+	_celebration_banner.visible = true
+	_celebration_banner.modulate.a = 0.0
+	_celebration_banner.offset_top = 56.0
+	_celebration_banner.offset_bottom = 130.0
+	_celebration_tween = create_tween()
+	_celebration_tween.set_parallel(true)
+	_celebration_tween.tween_property(_celebration_banner, "modulate:a", 1.0, 0.28)
+	_celebration_tween.tween_property(_celebration_banner, "offset_top", 78.0, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_celebration_tween.tween_property(_celebration_banner, "offset_bottom", 152.0, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_celebration_tween.chain().tween_interval(3.6)
+	_celebration_tween.tween_property(_celebration_banner, "modulate:a", 0.0, 0.45)
+	_celebration_tween.tween_callback(func(): _celebration_banner.visible = false)
+
+
 func _on_placement_changed(business_id: String) -> void:
 	if business_id.is_empty():
 		_placement_banner.visible = false
+		if toast_manager != null:
+			toast_manager.offset_top = 74.0
 		return
 	var def: BusinessDefinition = BusinessCatalog.get_definition(business_id)
 	if def == null:
 		_placement_banner.visible = false
+		if toast_manager != null:
+			toast_manager.offset_top = 74.0
 		return
 	var cost: float = GameState.get_effective_construction_cost(def)
 	_placement_lbl.text = "Placing: %s (%s) — Left-click a green plot to construct" % [def.display_name, FormatUtils.money(cost)]
 	_placement_banner.visible = true
+	if toast_manager != null:
+		toast_manager.offset_top = 122.0
+
+
+func _refresh_event_pill() -> void:
+	if _event_btn == null:
+		return
+	var ev: Dictionary = GameState.active_event
+	if ev.is_empty():
+		_event_btn.visible = false
+		return
+	_event_btn.text = "EVENT: %s (%dd)" % [str(ev.get("title", "")), int(ev.get("remaining_days", 1))]
+	_event_btn.tooltip_text = str(ev.get("desc", ""))
+	var is_warn: bool = (str(ev.get("kind", "")) == "warning")
+	UITheme.style_button(_event_btn, UITheme.AMBER if is_warn else UITheme.PURPLE, true, 11)
+	_event_btn.visible = true
 
 
 func _refresh_hud() -> void:
 	var snap: Dictionary = GameState.last_economy_snapshot
 	_cash_lbl.text = FormatUtils.money(GameState.cash)
+	_cash_lbl.add_theme_color_override("font_color", UITheme.GOLD if GameState.cash >= 0.0 else UITheme.ROSE)
 	var rev: float = float(snap.get("revenue", 0.0))
 	var daily_exp: float = float(snap.get("expenses", 0.0))
 	var net: float = float(snap.get("net_profit", 0.0))
@@ -364,6 +457,7 @@ func _refresh_hud() -> void:
 	_on_time_updated(GameState.day, GameState.hour)
 	_refresh_speed_buttons()
 	_update_dock_highlights()
+	_refresh_event_pill()
 
 
 func _refresh_speed_buttons() -> void:
@@ -393,10 +487,10 @@ func _refresh_onboarding() -> void:
 	for c in _onboarding_list.get_children():
 		c.queue_free()
 	var steps: Array[Dictionary] = [
-		{"done": step1, "txt": "1. Click your green Starter Plot & build a shop"},
-		{"done": step2, "txt": "2. Hire 2 employees (Inspector -> +Quick Hire)"},
-		{"done": step3, "txt": "3. Upgrade a business to Level 2 architecture"},
-		{"done": step4, "txt": "4. Buy an adjacent plot & build a 2nd venture"},
+		{"done": step1, "txt": "1. Build your first shop on the green plot"},
+		{"done": step2, "txt": "2. Hire 2 workers (click +Quick Hire)"},
+		{"done": step3, "txt": "3. Upgrade a building to Level 2"},
+		{"done": step4, "txt": "4. Buy an adjacent plot & expand"},
 	]
 	for st in steps:
 		var done: bool = bool(st["done"])

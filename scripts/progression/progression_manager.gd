@@ -425,19 +425,19 @@ func get_revenue_bonus_global() -> float:
 
 
 func get_cost_reduction() -> float:
-	return clampf(_sum_mod("cost_reduction"), 0.0, 0.45)
+	return clampf(_sum_mod("cost_reduction"), 0.0, EconomyConfig.MAX_COST_REDUCTION)
 
 
 func get_resource_discount() -> float:
-	return clampf(_sum_mod("resource_discount"), 0.0, 0.45)
+	return clampf(_sum_mod("resource_discount"), 0.0, EconomyConfig.MAX_RESOURCE_DISCOUNT)
 
 
 func get_salary_discount() -> float:
-	return clampf(_sum_mod("salary_discount"), 0.0, 0.35)
+	return clampf(_sum_mod("salary_discount"), 0.0, EconomyConfig.MAX_SALARY_DISCOUNT)
 
 
 func get_construction_discount() -> float:
-	return clampf(_sum_mod("construction_discount"), 0.0, 0.35)
+	return clampf(_sum_mod("construction_discount"), 0.0, EconomyConfig.MAX_CONSTRUCTION_DISCOUNT)
 
 
 func get_workforce_cap_bonus() -> int:
@@ -629,11 +629,15 @@ func on_new_day(day_num: int, daily_summary: Dictionary) -> void:
 		GameState.push_notification("Market Event: %s" % picked["title"], picked["desc"], str(picked.get("kind", "info")))
 		GameState.market_event_changed.emit(GameState.active_event)
 
-	# 2. Grow AI Rival Corporations
+	# 2. Grow AI Rival Corporations with smooth logistic tapering (never unreachable)
 	for rv in GameState.rivals:
 		if not bool(rv.get("acquired", false)):
-			var gr: float = float(rv.get("growth_rate", 0.03))
-			rv["valuation"] = round(float(rv["valuation"]) * (1.0 + gr * randf_range(0.6, 1.3)) / 100.0) * 100.0
+			var cur_val: float = float(rv["valuation"])
+			var base_val: float = float(rv.get("base_valuation", cur_val))
+			var cap_val: float = base_val * EconomyConfig.RIVAL_MAX_VALUATION_MULT
+			var headroom: float = clampf(1.0 - (cur_val / maxf(1.0, cap_val)), 0.0, 1.0)
+			var gr: float = float(rv.get("growth_rate", 0.025)) * headroom
+			rv["valuation"] = round(minf(cap_val, cur_val * (1.0 + gr * randf_range(0.7, 1.25))) / 100.0) * 100.0
 	GameState.rivals_updated.emit()
 
 	# 3. Tick & Spawn Special Business Contracts

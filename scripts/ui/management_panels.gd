@@ -22,6 +22,7 @@ var _needs_refresh: bool = false
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(560, 0)
+	clip_contents = true
 	UITheme.style_panel(self, UITheme.BG_PANEL, UITheme.BORDER_GLOW, 10, 14, 12)
 	visible = false
 
@@ -81,8 +82,14 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not visible or not _needs_refresh:
 		return
+	# Never interrupt active slider drags, dropdown selections, or static tabs!
+	if active_tab == "settings" or active_tab == "employees":
+		_needs_refresh = false
+		return
+	if Input.get_mouse_button_mask() != 0:
+		return
 	_dirty_timer += delta
-	if _dirty_timer >= 1.5:
+	if _dirty_timer >= 2.0:
 		_dirty_timer = 0.0
 		_needs_refresh = false
 		_rebuild(true)
@@ -399,12 +406,18 @@ func _build_construction_tab() -> void:
 
 		var act_row := HBoxContainer.new()
 		act_row.add_theme_constant_override("separation", 8)
+		var built_cnt: int = GameState.count_buildings_of_type(def.id)
+		var at_limit: bool = (def.max_instances > 0 and built_cnt >= def.max_instances)
 		if not stage_ok:
 			var sinfo: Dictionary = BusinessCatalog.get_stage_info(def.unlock_stage)
 			act_row.add_child(UITheme.make_badge("Unlocks at Stage %d (%s)" % [def.unlock_stage, sinfo["title"]], UITheme.AMBER))
 		elif not res_ok:
 			act_row.add_child(UITheme.make_badge("Requires Research: %s" % def.required_research, UITheme.PURPLE))
+		elif at_limit:
+			act_row.add_child(UITheme.make_badge("FLAGSHIP LIMIT REACHED (%d/%d)" % [built_cnt, def.max_instances], UITheme.GOLD))
 		else:
+			if def.max_instances > 0:
+				act_row.add_child(UITheme.make_badge("Landmark %d/%d" % [built_cnt, def.max_instances], UITheme.GOLD))
 			var place_btn := Button.new()
 			place_btn.text = "Place in City"
 			place_btn.disabled = not affordable
@@ -596,8 +609,11 @@ func _build_employees_tab() -> void:
 		for pid in GameState.buildings:
 			var def: BusinessDefinition = BusinessCatalog.get_definition(str(GameState.buildings[pid]["business_id"]))
 			if def != null:
+				var blv: int = int(GameState.buildings[pid]["level"])
+				var cur_s: int = GameState.get_employees_for_plot(pid).size()
+				var req_s: int = def.get_required_employees(blv)
 				biz_ids.append(pid)
-				biz_names.append("%s (Lv.%d)" % [def.display_name, int(GameState.buildings[pid]["level"])])
+				biz_names.append("%s Lv.%d [%d/%d staff]" % [def.display_name, blv, cur_s, req_s])
 
 		for emp in GameState.employees:
 			var card := _make_card()
@@ -826,11 +842,28 @@ func _build_research_tab() -> void:
 # ==============================================================================
 func _build_objectives_tab() -> void:
 	_body.add_child(UITheme.make_label("EMPIRE OBJECTIVES", 13, UITheme.CYAN))
+	# Sort so Claimable come first, then In-Progress, then Claimed at bottom!
+	var sorted_objs: Array[Dictionary] = []
 	for obj in ProgressionManager.objectives_catalog:
+		var oid: String = str(obj["id"])
+		if GameState.completed_objectives.has(oid) and not GameState.claimed_objectives.has(oid):
+			sorted_objs.append(obj)
+	for obj in ProgressionManager.objectives_catalog:
+		var oid: String = str(obj["id"])
+		if not GameState.completed_objectives.has(oid):
+			sorted_objs.append(obj)
+	for obj in ProgressionManager.objectives_catalog:
+		var oid: String = str(obj["id"])
+		if GameState.claimed_objectives.has(oid):
+			sorted_objs.append(obj)
+
+	var currency_types: Array[String] = ["cash", "daily_profit", "lifetime_revenue"]
+	for obj in sorted_objs:
 		var oid: String = str(obj["id"])
 		var completed: bool = GameState.completed_objectives.has(oid)
 		var claimed: bool = GameState.claimed_objectives.has(oid)
-		var cur: float = ProgressionManager.get_metric_value(str(obj["type"]))
+		var otype: String = str(obj["type"])
+		var cur: float = ProgressionManager.get_metric_value(otype)
 		var tgt: float = float(obj["target"])
 
 		var border: Color = UITheme.GOLD if (completed and not claimed) else (UITheme.EMERALD if claimed else UITheme.BORDER_SUBTLE)
@@ -864,7 +897,8 @@ func _build_objectives_tab() -> void:
 			cbtn.pressed.connect(func(): ProgressionManager.claim_objective(cap_oid))
 			vb.add_child(cbtn)
 		else:
-			vb.add_child(UITheme.make_label("Progress: %.0f / %.0f" % [minf(cur, tgt), tgt], 11, UITheme.TEXT_DIM))
+			var prog_txt: String = "Progress: %s / %s" % [FormatUtils.money(minf(cur, tgt)), FormatUtils.money(tgt)] if currency_types.has(otype) else "Progress: %.0f / %.0f" % [minf(cur, tgt), tgt]
+			vb.add_child(UITheme.make_label(prog_txt, 11, UITheme.TEXT_DIM))
 		_body.add_child(card)
 
 	_body.add_child(UITheme.make_divider())
@@ -999,7 +1033,40 @@ func _build_settings_tab() -> void:
 	)
 	pvb.add_child(dn_chk)
 
-	pvb.add_child(UITheme.make_label("Master Volume: %d%%" % int(round(AudioManager.master_volume * 100.0)), 12, UITheme.TEXT_DIM))
+	var vfx_chk := CheckButton.new()
+	vfx_chk.text = "Visual Effects (Build Bursts, Steam, Drones & Cash Popups)"
+	vfx_chk.button_pressed = AudioManager.vfx_enabled
+	vfx_chk.toggled.connect(func(v: bool):
+		AudioManager.vfx_enabled = v
+		AudioManager.save_settings()
+	)
+	pvb.add_child(vfx_chk)
+
+	# Environmental Population & Traffic Density Selector
+	pvb.add_child(UITheme.make_label("Living City Density (Pedestrians, Traffic & Activity)", 12, UITheme.CYAN))
+	var dens_hb := HBoxContainer.new()
+	dens_hb.add_theme_constant_override("separation", 6)
+	var dens_labels: Array[String] = ["Low", "Medium", "High"]
+	for di in range(3):
+		var dbtn := Button.new()
+		dbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		dbtn.text = dens_labels[di]
+		UITheme.style_button(dbtn, UITheme.CYAN, AudioManager.env_density == di, 12)
+		var cap_di: int = di
+		dbtn.pressed.connect(func():
+			AudioManager.env_density = cap_di
+			AudioManager.play("click")
+			AudioManager.save_settings()
+			_refresh_now()
+		)
+		dens_hb.add_child(dbtn)
+	pvb.add_child(dens_hb)
+
+	pvb.add_child(UITheme.make_divider())
+	pvb.add_child(UITheme.make_label("AUDIO MIXER", 12, UITheme.CYAN))
+
+	var mv_lbl := UITheme.make_label("Master Volume: %d%%" % int(round(AudioManager.master_volume * 100.0)), 12, UITheme.TEXT_DIM)
+	pvb.add_child(mv_lbl)
 	var mv := HSlider.new()
 	mv.min_value = 0.0
 	mv.max_value = 1.0
@@ -1007,11 +1074,55 @@ func _build_settings_tab() -> void:
 	mv.value = AudioManager.master_volume
 	mv.value_changed.connect(func(v: float):
 		AudioManager.master_volume = v
+		mv_lbl.text = "Master Volume: %d%%" % int(round(v * 100.0))
 		AudioManager.save_settings()
 	)
 	pvb.add_child(mv)
 
-	pvb.add_child(UITheme.make_label("Camera Speed / Sensitivity: %.1fx" % AudioManager.camera_sensitivity, 12, UITheme.TEXT_DIM))
+	var mus_lbl := UITheme.make_label("Music Volume: %d%%" % int(round(AudioManager.music_volume * 100.0)), 12, UITheme.TEXT_DIM)
+	pvb.add_child(mus_lbl)
+	var mus := HSlider.new()
+	mus.min_value = 0.0
+	mus.max_value = 1.0
+	mus.step = 0.05
+	mus.value = AudioManager.music_volume
+	mus.value_changed.connect(func(v: float):
+		AudioManager.music_volume = v
+		mus_lbl.text = "Music Volume: %d%%" % int(round(v * 100.0))
+		AudioManager.save_settings()
+	)
+	pvb.add_child(mus)
+
+	var sfx_lbl := UITheme.make_label("Sound Effects Volume: %d%%" % int(round(AudioManager.sfx_volume * 100.0)), 12, UITheme.TEXT_DIM)
+	pvb.add_child(sfx_lbl)
+	var sv := HSlider.new()
+	sv.min_value = 0.0
+	sv.max_value = 1.0
+	sv.step = 0.05
+	sv.value = AudioManager.sfx_volume
+	sv.value_changed.connect(func(v: float):
+		AudioManager.sfx_volume = v
+		sfx_lbl.text = "Sound Effects Volume: %d%%" % int(round(v * 100.0))
+		AudioManager.save_settings()
+	)
+	pvb.add_child(sv)
+
+	var amb_lbl := UITheme.make_label("City Ambience Volume: %d%%" % int(round(AudioManager.ambient_volume * 100.0)), 12, UITheme.TEXT_DIM)
+	pvb.add_child(amb_lbl)
+	var av := HSlider.new()
+	av.min_value = 0.0
+	av.max_value = 1.0
+	av.step = 0.05
+	av.value = AudioManager.ambient_volume
+	av.value_changed.connect(func(v: float):
+		AudioManager.ambient_volume = v
+		amb_lbl.text = "City Ambience Volume: %d%%" % int(round(v * 100.0))
+		AudioManager.save_settings()
+	)
+	pvb.add_child(av)
+
+	var cs_lbl := UITheme.make_label("Camera Speed / Sensitivity: %.1fx" % AudioManager.camera_sensitivity, 12, UITheme.TEXT_DIM)
+	pvb.add_child(cs_lbl)
 	var cs := HSlider.new()
 	cs.min_value = 0.5
 	cs.max_value = 2.0
@@ -1019,6 +1130,7 @@ func _build_settings_tab() -> void:
 	cs.value = AudioManager.camera_sensitivity
 	cs.value_changed.connect(func(v: float):
 		AudioManager.camera_sensitivity = v
+		cs_lbl.text = "Camera Speed / Sensitivity: %.1fx" % v
 		AudioManager.save_settings()
 	)
 	pvb.add_child(cs)

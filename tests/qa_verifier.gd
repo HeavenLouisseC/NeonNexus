@@ -19,6 +19,11 @@ static func run_all() -> Dictionary:
 		_test_upgrades_and_supply_synergy,
 		_test_research_and_loans,
 		_test_save_load_no_duplication,
+		_test_unstaffed_loss_and_landmark_cap,
+		_test_tapered_rival_growth,
+		_test_living_city_density_and_activity,
+		_test_procedural_audio_and_settings,
+		_test_day_night_illumination,
 	]
 
 	for fn in tests:
@@ -30,9 +35,96 @@ static func run_all() -> Dictionary:
 			failed += 1
 		print("[QA] %s: %s — %s" % [str(r["name"]), "PASS" if bool(r["ok"]) else "FAIL", str(r["detail"])])
 
+	var audit: Dictionary = run_economy_and_perf_audit()
 	# Leave game in a clean fresh state after automated checks
 	GameState.new_game(true)
-	return {"passed": passed, "failed": failed, "total": results.size(), "results": results}
+	return {"passed": passed, "failed": failed, "total": results.size(), "results": results, "audit": audit}
+
+
+## Comprehensive Phase 10 Economy & Performance Audit Probe
+static func run_economy_and_perf_audit() -> Dictionary:
+	var perf_idle: Dictionary = _sample_perf()
+
+	# 1. Per-business ROI & unstaffed profitability check across all 23 businesses
+	var biz_report: Array[Dictionary] = []
+	for def in BusinessCatalog.get_all_definitions():
+		GameState.new_game(false)
+		GameState.current_stage = 6
+		GameState.add_cash(10_000_000.0, false)
+		GameState.construct_building("neon_quarter_0_0", def.id)
+		var fin_unstaffed: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+		var unstaffed_profit: float = float(fin_unstaffed["daily_profit"])
+		# Staff to required amount
+		var req: int = def.get_required_employees(1)
+		if req > 12:
+			GameState.unlocked_research.append("hr_academy")
+			GameState.unlocked_research.append("executive_synergy")
+		for _i in range(req):
+			GameState.quick_hire_for_plot("neon_quarter_0_0")
+		var fin_staffed: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+		var staffed_profit: float = float(fin_staffed["daily_profit"])
+		var payback_days: float = def.construction_cost / maxf(1.0, staffed_profit)
+		biz_report.append({
+			"id": def.id,
+			"stage": def.unlock_stage,
+			"cost": def.construction_cost,
+			"unstaffed_profit": round(unstaffed_profit),
+			"staffed_profit": round(staffed_profit),
+			"payback_days": snappedf(payback_days, 0.1),
+		})
+
+	# 2. 60-day Rival Valuation Projection
+	GameState.new_game(false)
+	for d in range(60):
+		ProgressionManager.on_new_day(d + 2, {"revenue": 5000.0})
+	var rival_day60: Array[Dictionary] = []
+	for rv in GameState.rivals:
+		rival_day60.append({"name": rv["name"], "day60_val": round(float(rv["valuation"]))})
+
+	# 3. Stress-test 24 built businesses (multi-level Lv1-Lv5) for performance telemetry
+	GameState.new_game(true)
+	GameState.current_stage = 6
+	GameState.add_cash(50_000_000.0, false)
+	for did in ["harbor_industrial", "midtown_commerce", "apex_spire"]:
+		GameState.unlock_district(did)
+	var defs: Array[BusinessDefinition] = BusinessCatalog.get_all_definitions()
+	var plot_keys: Array = GameState.plots.keys()
+	var built: int = 0
+	for i in range(mini(24, plot_keys.size())):
+		var pid: String = str(plot_keys[i])
+		GameState.purchase_plot(pid)
+		var def: BusinessDefinition = defs[i % defs.size()]
+		if GameState.construct_building(pid, def.id):
+			var target_lv: int = 1 + (i % 5)
+			for _lv in range(1, target_lv):
+				GameState.upgrade_building(pid)
+			built += 1
+
+	var late_snap: Dictionary = EconomyManager.recalculate_snapshot()
+	var perf_heavy: Dictionary = _sample_perf()
+
+	GameState.new_game(true)
+	return {
+		"perf_idle": perf_idle,
+		"perf_heavy_24bld": perf_heavy,
+		"built_stress_count": built,
+		"late_daily_rev": round(float(late_snap["revenue"])),
+		"late_daily_profit": round(float(late_snap["net_profit"])),
+		"rival_day60": rival_day60,
+		"businesses_sample": biz_report,
+	}
+
+
+static func _sample_perf() -> Dictionary:
+	return {
+		"fps": snappedf(Performance.get_monitor(Performance.TIME_FPS), 0.1),
+		"draw_calls": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		"primitives": int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+		"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT)),
+		"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
+		"orphans": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
+		"mem_static_mb": snappedf(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, 0.1),
+	}
 
 
 static func _test_initial_state() -> Dictionary:
@@ -152,6 +244,7 @@ static func _test_upgrades_and_supply_synergy() -> Dictionary:
 
 	var rev_lv1: float = float(EconomyManager.calculate_building_financials("neon_quarter_0_0")["daily_revenue"])
 	var up_ok: bool = GameState.upgrade_building("neon_quarter_0_0")
+	GameState.quick_hire_for_plot("neon_quarter_0_0")
 	var rev_lv2: float = float(EconomyManager.calculate_building_financials("neon_quarter_0_0")["daily_revenue"])
 
 	# Now unlock Harbor Industrial & build a Logistics Warehouse to verify citywide supply synergy!
@@ -238,4 +331,154 @@ static func _test_save_load_no_duplication() -> Dictionary:
 			GameState.cash, GameState.buildings.size(), GameState.employees.size(),
 			int(GameState.buildings.get("neon_quarter_0_0", {}).get("level", 0)), str(GameState.has_research("lean_ops"))
 		],
+	}
+
+
+static func _test_unstaffed_loss_and_landmark_cap() -> Dictionary:
+	GameState.new_game(true)
+	GameState.construct_building("neon_quarter_0_0", "convenience_store")
+	var unstaffed_prof: float = float(EconomyManager.calculate_building_financials("neon_quarter_0_0")["daily_profit"])
+
+	# Verify flagship landmark limit (corporate_hq max_instances = 2)
+	GameState.current_stage = 5
+	GameState.add_cash(15_000_000.0, false)
+	GameState.purchase_plot("neon_quarter_1_0")
+	GameState.purchase_plot("neon_quarter_0_1")
+	GameState.purchase_plot("neon_quarter_1_1")
+	var c1: bool = GameState.construct_building("neon_quarter_1_0", "corporate_hq")
+	var c2: bool = GameState.construct_building("neon_quarter_0_1", "corporate_hq")
+	var c3: bool = GameState.construct_building("neon_quarter_1_1", "corporate_hq")
+
+	var ok: bool = (unstaffed_prof < 0.0 and c1 and c2 and not c3)
+	return {
+		"name": "Unstaffed Loss Pressure & Flagship Landmark Cap",
+		"ok": ok,
+		"detail": "unstaffed_profit=%.0f corp_hq_builds=%s/%s/%s" % [unstaffed_prof, str(c1), str(c2), str(c3)],
+	}
+
+
+static func _test_tapered_rival_growth() -> Dictionary:
+	GameState.new_game(true)
+	for d in range(90):
+		ProgressionManager.on_new_day(d + 2, {"revenue": 5000.0})
+	var all_capped: bool = true
+	var helios_val: float = 0.0
+	for rv in GameState.rivals:
+		var cap: float = float(rv.get("base_valuation", 1.0)) * EconomyConfig.RIVAL_MAX_VALUATION_MULT + 100.0
+		if float(rv["valuation"]) > cap:
+			all_capped = false
+		if str(rv["id"]) == "helios_cap":
+			helios_val = float(rv["valuation"])
+	return {
+		"name": "Tapered 90-Day Rival Valuation Cap",
+		"ok": all_capped and helios_val > 3_200_000.0 and helios_val <= 14_500_000.0,
+		"detail": "helios_day90=%.0f all_within_cap=%s" % [helios_val, str(all_capped)],
+	}
+
+
+static func _test_living_city_density_and_activity() -> Dictionary:
+	GameState.new_game(true)
+	GameState.current_stage = 4
+	GameState.add_cash(500_000.0, false)
+	GameState.unlock_district("harbor_industrial")
+	GameState.purchase_plot("harbor_industrial_0_0")
+	GameState.purchase_plot("harbor_industrial_1_0")
+	GameState.construct_building("neon_quarter_0_0", "convenience_store")
+	GameState.construct_building("harbor_industrial_0_0", "manufacturing_plant")
+	GameState.construct_building("harbor_industrial_1_0", "warehouse")
+
+	var sim := LivingCitySim.new()
+	var prev_dens: int = AudioManager.env_density
+	var prev_vfx: bool = AudioManager.vfx_enabled
+	AudioManager.vfx_enabled = true
+
+	AudioManager.env_density = 0
+	sim.setup(false)
+	var low_s: Dictionary = sim.get_active_stats()
+
+	AudioManager.env_density = 1
+	sim.refresh_from_city_state()
+	var med_s: Dictionary = sim.get_active_stats()
+
+	AudioManager.env_density = 2
+	sim.refresh_from_city_state()
+	var high_s: Dictionary = sim.get_active_stats()
+
+	sim.free()
+	AudioManager.env_density = prev_dens
+	AudioManager.vfx_enabled = prev_vfx
+
+	var ok: bool = (
+		int(low_s["pedestrians"]) < int(med_s["pedestrians"])
+		and int(med_s["pedestrians"]) < int(high_s["pedestrians"])
+		and int(low_s["vehicles"]) < int(med_s["vehicles"])
+		and int(med_s["vehicles"]) < int(high_s["vehicles"])
+		and int(med_s["steam_puffs"]) > 0
+		and int(med_s["drones"]) > 0
+	)
+	return {
+		"name": "Living City Density & Business Activity",
+		"ok": ok,
+		"detail": "peds=%d/%d/%d vehs=%d/%d/%d steam=%d drones=%d" % [
+			int(low_s["pedestrians"]), int(med_s["pedestrians"]), int(high_s["pedestrians"]),
+			int(low_s["vehicles"]), int(med_s["vehicles"]), int(high_s["vehicles"]),
+			int(med_s["steam_puffs"]), int(med_s["drones"])
+		],
+	}
+
+
+static func _test_procedural_audio_and_settings() -> Dictionary:
+	var required_sfx: Array[String] = [
+		"click", "build", "upgrade", "cash", "error", "notify",
+		"research", "achievement", "land_buy", "hire", "district", "menu_transition",
+	]
+	var missing: int = 0
+	for k in required_sfx:
+		if not AudioManager._streams.has(k):
+			missing += 1
+
+	var orig_music: float = AudioManager.music_volume
+	var orig_amb: float = AudioManager.ambient_volume
+	var orig_dens: int = AudioManager.env_density
+	AudioManager.music_volume = 0.65
+	AudioManager.ambient_volume = 0.55
+	AudioManager.env_density = 2
+	AudioManager.save_settings()
+	AudioManager.music_volume = 0.1
+	AudioManager.ambient_volume = 0.1
+	AudioManager.env_density = 0
+	AudioManager.load_settings()
+
+	var ok: bool = (
+		missing == 0
+		and is_equal_approx(AudioManager.music_volume, 0.65)
+		and is_equal_approx(AudioManager.ambient_volume, 0.55)
+		and AudioManager.env_density == 2
+	)
+	# Restore user defaults cleanly
+	AudioManager.music_volume = orig_music
+	AudioManager.ambient_volume = orig_amb
+	AudioManager.env_density = orig_dens
+	AudioManager.save_settings()
+	return {
+		"name": "4-Channel Procedural Audio & Settings Persistence",
+		"ok": ok,
+		"detail": "sfx_count=%d missing=%d music_roundtrip=ok" % [AudioManager._streams.size(), missing],
+	}
+
+
+static func _test_day_night_illumination() -> Dictionary:
+	var dummy := Node3D.new()
+	var def: BusinessDefinition = BusinessCatalog.get_definition("coffee_shop")
+	BuildingMeshBuilder.build_building(dummy, def, 2)
+	BuildingMeshBuilder.set_night_factor(0.0)
+	var day_e: float = BuildingMeshBuilder._window_mats[0].emission_energy_multiplier if not BuildingMeshBuilder._window_mats.is_empty() else 0.0
+	BuildingMeshBuilder.set_night_factor(1.0)
+	var night_e: float = BuildingMeshBuilder._window_mats[0].emission_energy_multiplier if not BuildingMeshBuilder._window_mats.is_empty() else 0.0
+	dummy.free()
+	var ok: bool = (night_e > day_e * 2.5 and day_e > 0.0)
+	return {
+		"name": "Dynamic Day/Night Window Illumination",
+		"ok": ok,
+		"detail": "window_emit day=%.2f -> night=%.2f" % [day_e, night_e],
 	}
