@@ -308,6 +308,17 @@
 - **Packed Resource Audits & Regression QA**: `0` dev/test/doc/secret leaks in both `.pck` (`142` files, `31/31` `.glb.import`) and `.apk`/`.aab`; **`36 / 36` QA tests PASS** (`QA_EXIT=0`, `34 s`), zero gameplay scripts modified.
 - **Documentation Added/Updated**: `docs/EXPORT_ENVIRONMENT_AUDIT.md`, `docs/WINDOWS_EXPORT_GUIDE.md`, `docs/ANDROID_EXPORT_GUIDE.md`, `docs/ANDROID_SIGNING_GUIDE.md`, `docs/EXPORT_BUILD_WORKFLOW.md`, `README.md`, `ROADMAP.md`, and `DEVELOPMENT_LOG.md`.
 
+---
+
+## v1.0.0 GitHub Release Engineering & Distribution (Release Candidate Ready)
+- **Date**: 2026-12-08
+- **Starting Baseline**: `main` at `b116982` (`Merge pull request #3 from HeavenLouisseC/feat/export-windows-android`, preserving all prior phase branches and user-owned `scripts/ui/main_menu.gd` untouched).
+- **Release Branch**: `release/v1.0.0` (target tag `v1.0.0`).
+- **Stage 1 Audit (`docs/GITHUB_RELEASE_AUDIT.md`)**: Verified private GitHub repo `HeavenLouisseC/NeonNexus`, `0` prior tags/releases, clean MIT licensing across project (`LICENSE`), Godot `4.7.2-stable`, Jolt Physics, and `addons/godot_mcp_toolkit` v1.1.2, and 100% original Blender/procedural assets.
+- **Stage 3 Fresh Re-Verification**: Re-exported & standalone live-GPU tested Windows Release (`WIN_REL_EXIT=0`, `WIN_GPU_EXITED=True EXIT_CODE=0`), re-exported & `apksigner`/`aapt2` verified Android Debug APK (`v2=true`, `v3=true`, `minSdk 24`, `targetSdk 36`, `FULL_USER`, `0` extra permissions), confirmed fail-fast production signing guards, and passed **`36 / 36` QA tests** (`QA_EXIT=0`).
+- **Stage 4 Distribution Packaging (`/release/` added to `.gitignore`)**: Built `release/v1.0.0/NeonNexus-Windows-x64-v1.0.0.zip` (`39,173,421 B`, `5` clean files: `NeonNexus.exe`, `NeonNexus.pck`, `README.txt`, `LICENSE.txt`, `THIRD_PARTY_NOTICES.txt`; embedded `.pck` audited `GDPC v4`, `142` files, `31/31` `.glb.import`, `0` leaks), verified isolated standalone launch from `%TEMP%` (`EXIT_CODE=0`), and generated `release/v1.0.0/SHA256SUMS.txt`. Android production APK/AAB packages remain honestly withheld/BLOCKED pending production upload keystore and physical ARM64 smartphone QA.
+- **Stage 5–7 Documentation, Screenshots & CI**: Captured & visually verified `8` genuine live OpenGL 3.3 screenshots under `docs/releases/screenshots/`, authored `docs/releases/v1.0.0.md`, `docs/releases/WINDOWS_INSTALLATION.md`, `docs/releases/ANDROID_INSTALLATION.md`, upgraded `README.md`, and added `.github/workflows/release-validation.yml` and `.github/workflows/release.yml`.
+
 
 
 
