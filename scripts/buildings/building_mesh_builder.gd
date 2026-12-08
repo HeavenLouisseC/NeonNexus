@@ -157,6 +157,27 @@ static func build_building(parent: Node3D, def: BusinessDefinition, level: int) 
 	var plinth_mat := _mat(Color(0.14, 0.18, 0.25), 0.12, 0.70)
 	var foliage_mat := _mat(Color(0.14, 0.56, 0.44), 0.05, 0.75)
 
+	var mat_map: Dictionary = {
+		"Mat_Base": base_mat,
+		"Mat_Accent": accent_mat,
+		"Mat_Dark": dark_mat,
+		"Mat_Trim": trim_mat,
+		"Mat_Glass": glass_mat,
+		"Mat_WarmWindow": warm_win_mat,
+		"Mat_Neon": neon_mat,
+		"Mat_Plinth": plinth_mat,
+		"Mat_Foliage": foliage_mat,
+	}
+
+	var custom_scene: PackedScene = AssetRegistry.get_building_scene(def.arch_style)
+	if custom_scene != null:
+		var custom_roof_y: float = _build_from_custom_scene(parent, custom_scene, def, level, mat_map, halo_mat)
+		if custom_roof_y > 0.5:
+			parent.set_meta("asset_source", "blender_glb")
+			return custom_roof_y
+
+	parent.set_meta("asset_source", "procedural_fallback")
+
 	# Sleek architectural sidewalk plinth with glowing entrance welcome strip
 	_add_box(parent, Vector3(6.4, 0.24, 6.4), Vector3(0.0, 0.12, 0.0), plinth_mat, "", false)
 	_add_box(parent, Vector3(5.6, 0.08, 0.14), Vector3(0.0, 0.26, 3.05), neon_mat, "", false)
@@ -194,17 +215,131 @@ static func build_building(parent: Node3D, def: BusinessDefinition, level: int) 
 
 	# Level 5 Landmark Rotating Holo-Ring Crown
 	if level >= 5:
-		var rotor := Node3D.new()
-		rotor.name = "HoloRotor"
-		rotor.position = Vector3(0.0, roof_y + 1.35, 0.0)
-		parent.add_child(rotor)
-		var ring := _add_torus(rotor, 1.45, 1.58, Vector3.ZERO, halo_mat)
-		ring.rotation_degrees = Vector3(14.0, 0.0, 0.0)
-		var core := _add_box(rotor, Vector3(0.62, 0.62, 0.62), Vector3.ZERO, halo_mat, "", false)
-		core.rotation_degrees = Vector3(45.0, 45.0, 0.0)
-		roof_y += 2.4
+		roof_y = _add_level5_holo_crown(parent, roof_y, halo_mat)
 
 	return roof_y
+
+
+static func _add_level5_holo_crown(parent: Node3D, roof_y: float, halo_mat: Material) -> float:
+	var rotor := Node3D.new()
+	rotor.name = "HoloRotor"
+	rotor.position = Vector3(0.0, roof_y + 1.35, 0.0)
+	parent.add_child(rotor)
+	var ring := _add_torus(rotor, 1.45, 1.58, Vector3.ZERO, halo_mat)
+	ring.rotation_degrees = Vector3(14.0, 0.0, 0.0)
+	var core := _add_box(rotor, Vector3(0.62, 0.62, 0.62), Vector3.ZERO, halo_mat, "", false)
+	core.rotation_degrees = Vector3(45.0, 45.0, 0.0)
+	return roof_y + 2.4
+
+
+static func _should_keep_tier_node(node_name: String, level: int) -> bool:
+	if node_name.begins_with("RoofOnly_Lv1"):
+		return level == 1
+	if node_name.begins_with("RoofOnly_Lv2"):
+		return level == 2
+	if node_name.begins_with("Tier2_"):
+		return level >= 2
+	if node_name.begins_with("Tier3_"):
+		return level >= 3
+	if node_name.begins_with("Tier4_"):
+		return level >= 4
+	if node_name.begins_with("Tier5_"):
+		return level >= 5
+	return true
+
+
+static func _build_from_custom_scene(parent: Node3D, packed: PackedScene, def: BusinessDefinition, level: int, mat_map: Dictionary, halo_mat: Material) -> float:
+	var inst := packed.instantiate() as Node3D
+	if inst == null:
+		return 0.0
+	inst.name = "CustomModelRoot"
+
+	# Subtle silhouette scale distinction for larger sibling business styles (kept strictly inside 6.8m plot)
+	var variant_scale := Vector3.ONE
+	match def.arch_style:
+		"retail_mall":
+			variant_scale = Vector3(1.04, 1.12, 1.04)
+		"hotel":
+			variant_scale = Vector3(1.03, 1.24, 1.03)
+		"entertainment_dome":
+			variant_scale = Vector3(1.04, 1.14, 1.04)
+		"tech_tower":
+			variant_scale = Vector3(1.00, 1.10, 1.00)
+		"tech_hq":
+			variant_scale = Vector3(1.04, 1.18, 1.04)
+	inst.scale = variant_scale
+	parent.add_child(inst)
+
+	var max_y: float = 0.0
+	var to_remove: Array[Node] = []
+	_process_custom_subtree(inst, level, mat_map, to_remove)
+	for rem in to_remove:
+		if rem.get_parent() != null:
+			rem.get_parent().remove_child(rem)
+		rem.free()
+
+	max_y = _compute_max_y(inst, Transform3D.IDENTITY) * variant_scale.y
+	if max_y <= 0.5:
+		parent.remove_child(inst)
+		inst.free()
+		return 0.0
+
+	if level >= 5:
+		max_y = _add_level5_holo_crown(parent, max_y, halo_mat)
+
+	return max_y
+
+
+static func _process_custom_subtree(node: Node, level: int, mat_map: Dictionary, to_remove: Array[Node]) -> void:
+	for child in node.get_children():
+		if not _should_keep_tier_node(child.name, level):
+			to_remove.append(child)
+			continue
+		if child is MeshInstance3D:
+			var mi := child as MeshInstance3D
+			var casts: bool = (
+				mi.name.begins_with("Tier1_")
+				or mi.name.begins_with("Tier2_")
+				or mi.name.begins_with("Tier3_")
+			)
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casts else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_remap_semantic_materials(mi, mat_map)
+		_process_custom_subtree(child, level, mat_map, to_remove)
+
+
+static func _remap_semantic_materials(mi: MeshInstance3D, mat_map: Dictionary) -> void:
+	if mi.mesh == null:
+		return
+	var scount: int = mi.mesh.get_surface_count()
+	for s in range(scount):
+		var src_mat: Material = mi.mesh.surface_get_material(s)
+		if src_mat == null:
+			continue
+		var mname: String = src_mat.resource_name
+		for prefix in mat_map:
+			if mname == prefix or mname.begins_with(prefix + "."):
+				mi.set_surface_override_material(s, mat_map[prefix])
+				break
+
+
+static func _compute_max_y(node: Node, parent_xform: Transform3D) -> float:
+	var xform: Transform3D = parent_xform
+	if node is Node3D and node.name != "CustomModelRoot":
+		xform = parent_xform * (node as Node3D).transform
+	var best_y: float = 0.0
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null and mi.visible:
+			var aabb: AABB = mi.mesh.get_aabb()
+			for i in range(8):
+				var corner: Vector3 = xform * aabb.get_endpoint(i)
+				if corner.y > best_y:
+					best_y = corner.y
+	for child in node.get_children():
+		var cy: float = _compute_max_y(child, xform)
+		if cy > best_y:
+			best_y = cy
+	return best_y
 
 
 static func _add_rooftop_units(parent: Node3D, top_y: float, dark_mat: Material, trim_mat: Material, neon_mat: Material) -> void:

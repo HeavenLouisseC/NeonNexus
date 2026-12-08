@@ -14,12 +14,14 @@ Start as a small entrepreneur with `$18,000` and a single downtown parcel in **N
   - **Harbor Industrial**: +20% Industrial output & revenue
   - **Midtown Plaza**: +20% Food & Entertainment demand
   - **Apex Tech Spire**: +25% Technology & Financial yield
-- **5-Tier Procedural Building Evolution**: Every business transforms visually from Level 1 storefronts through Level 5 Landmark Skyscrapers complete with glowing neon spires and rotating holographic halo rings.
-- **Living City Environmental Simulation (`LivingCitySim`)**: Zero-physics MultiMesh-batched urban life (~11 total draw calls): up to 84 animated walking pedestrians (varied outfits, stride animation, plaza strolls, and dynamic visits into active businesses), up to 44 multi-class road vehicles (Cyber-Sedans, Executive SUVs, Metro Transit Shuttles, and Industrial Delivery Vans navigating smoothly around the Central Plaza Roundabout), rising factory smokestack steam puffs, and autonomous warehouse delivery drones.
-- **4 Distinct District Personalities**: Neon Quarter urban planter benches & cyan welcome pylons, Harbor Industrial waterfront cranes, stacked shipping containers & amber floodlights, Midtown Plaza magenta holo-billboard kiosks, and Apex Tech Spire sleek glass transit shelters.
-- **Dynamic Day / Dusk / Night Illumination**: Real-time shared-material emission scaling dims streetlights at noon and illuminates warm apartment/café windows, vibrant neon signs, streetlamps, and vehicle headlights as dusk and night fall.
+- **Blender-to-Godot 3D Asset Pipeline (`assets/3d/` + `AssetRegistry`)**: 21 custom **Futuristic Low-Poly Neo-Urbanism** `.glb` models authored in **Blender 5.2.3 LTS** — 7 signature 5-tier modular buildings (Retail, Hospitality Bistro, Industrial Factory, Entertainment Venue, Technology HQ, Financial Bank, Corporate HQ), 4 MultiMesh road vehicle classes (Cyber Sedan, Executive SUV, Metro Transit Shuttle, Industrial Delivery Van), stylized modular pedestrians (+ 24-frame animated citizen reference), and 8 environment/district props including batched streetlamps, hex tree planters, district pylons, and the Central Nexus Monument.
+- **Mandatory Procedural Fallbacks**: `AssetRegistry` (`scripts/core/asset_registry.gd`) automatically falls back to Phase 11 procedural geometry if any optional `.glb` asset is missing or disabled, preserving 100% playability and bit-for-bit identical economy simulation.
+- **5-Tier Building Evolution**: Every business transforms visually from Level 1 storefronts through Level 5 Landmark Skyscrapers complete with glowing perimeter neon collars, operational rotors, and rotating holographic halo rings.
+- **Living City Environmental Simulation (`LivingCitySim`)**: Zero-physics MultiMesh-batched urban life: up to 84 stylized walking pedestrians (varied outfits, hip-pivoted stride animation, plaza promenade strolls, and dynamic visits into active businesses), up to 44 custom 4-class road vehicles navigating smoothly around the Central Plaza Roundabout, rising factory smokestack steam puffs, and autonomous warehouse delivery drones.
+- **4 Distinct District Personalities**: Neon Quarter cantilevered benches & cyan gateway pylons, Harbor Industrial waterfront cranes, corrugated shipping containers & amber floodlights, Midtown Plaza magenta holo-billboard kiosks, and Apex Tech Spire sleek glass smart transit shelters.
+- **Dynamic Day / Dusk / Night Illumination**: Real-time O(1) shared-material emission scaling dims streetlights at noon and illuminates warm interior windows, vibrant neon signs, streetlamps, and vehicle headlights as dusk and night fall across both custom `.glb` and procedural geometry.
 - **4-Channel Procedural Audio & Configurable Density**: Pure-GDScript PCM synthesizer (`ProceduralAudio`) delivering a seamless looping chill synthwave soundtrack, warm city/traffic ambience, and 12 interaction SFX with independent **Master, Music, SFX, and City Ambience** volume sliders plus **Low / Medium / High** Living City density and **Visual Effects** toggles.
-- **Zero External Paid Dependencies**: 100% procedural 3D meshes and synthesized audio generated inside Godot.
+- **Zero External Paid Dependencies**: All 3D models (`tools/blender/neon_nexus_master_assets.blend` -> `.glb`, zero bitmap textures) and synthesized audio are self-contained inside the repository.
 
 ### Interconnected Economic Simulation
 - **23 Data-Driven Businesses** across all 7 categories:
@@ -66,6 +68,7 @@ Start as a small entrepreneur with `$18,000` and a single downtown parcel in **N
 ```text
 res://
   assets/
+    3d/               # 21 custom Blender-exported .glb assets (buildings, vehicles, characters, environment, districts)
     audio/            # 8 synthesized procedural WAV SFX
     textures/         # Custom generated game icon
   resources/
@@ -74,17 +77,20 @@ res://
     main/game_main.tscn
     menus/main_menu.tscn
   scripts/
-    core/             # GameState, BusinessCatalog, AudioManager, ProceduralAudio, FormatUtils, GameMain
+    core/             # AssetRegistry, GameState, BusinessCatalog, AudioManager, ProceduralAudio, FormatUtils, GameMain
     economy/          # EconomyConfig, EconomyManager (simulation clock, P&L, supply chain)
     progression/      # ProgressionManager (research, stages, objectives, events, rivals)
     saving/           # SaveManager (versioned JSON save/load + autosave)
-    buildings/        # BusinessDefinition, BuildingMeshBuilder, BuildingInstance
+    buildings/        # BusinessDefinition, BuildingMeshBuilder (GLB + procedural fallback), BuildingInstance
     city/             # CityWorld (48 plots, 4 district themes, lighting, VFX), LivingCitySim (pedestrians, traffic, steam, drones)
     camera/           # CityCamera (isometric smooth rig)
     ui/               # UITheme, GameHUD, InspectorPanel, ManagementPanels, FinanceChart, ToastManager, MainMenu
   tests/
-    qa_verifier.gd    # Deterministic 12-test QA verification suite
-    phase11_visual_runner.tscn # Automated visual capture & density benchmark runner
+    qa_verifier.gd    # Deterministic 15-test QA verification suite (incl. GLB integrity & fallback parity)
+    phase11_visual_runner.tscn # Phase 11 automated visual capture & density benchmark runner
+    phase12_visual_runner.tscn # Phase 12 full-city visual QA & benchmark runner
+  tools/
+    blender/          # Master Blender source (neon_nexus_master_assets.blend, Godot-ignored via .gdignore)
 ```
 
 ### Extending With New Businesses

@@ -74,8 +74,8 @@ func rebuild_visuals(new_level: int, animate: bool = true, is_upgrade: bool = fa
 		return
 
 	roof_height = BuildingMeshBuilder.build_building(_visual_root, def, current_level)
-	_holo_rotor = _visual_root.get_node_or_null("HoloRotor")
-	_activity_rotor = _visual_root.get_node_or_null("ActivityRotor")
+	_holo_rotor = _visual_root.find_child("*HoloRotor*", true, false) as Node3D
+	_activity_rotor = _visual_root.find_child("*ActivityRotor*", true, false) as Node3D
 
 	_level_label.text = "%s  Lv.%d" % [def.display_name, current_level]
 	_level_label.position = Vector3(0.0, roof_height + 1.15, 0.0)

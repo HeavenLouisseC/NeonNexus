@@ -28,6 +28,7 @@ var _last_ghost_valid: bool = false
 var _pulse_time: float = 0.0
 var _env_unit_box: BoxMesh = null
 var _env_mat_cache: Dictionary = {}
+var custom_props_loaded: int = 0
 
 
 func _ready() -> void:
@@ -188,6 +189,70 @@ func _update_day_night_lighting(hour: float) -> void:
 			lm.emission_energy_multiplier = lamp_energy
 
 
+func _cached_env_mat(color: Color, roughness: float = 0.75, metallic: float = 0.08, emit: Color = Color.BLACK, emit_energy: float = 0.0) -> StandardMaterial3D:
+	var mkey: String = "%s|%.2f|%.2f|%s|%.2f" % [color.to_html(true), roughness, metallic, emit.to_html(false), emit_energy]
+	if _env_mat_cache.has(mkey):
+		return _env_mat_cache[mkey]
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = roughness
+	mat.metallic = metallic
+	if emit_energy > 0.01:
+		mat.emission_enabled = true
+		mat.emission = emit
+		mat.emission_energy_multiplier = emit_energy
+	_env_mat_cache[mkey] = mat
+	return mat
+
+
+func _prepare_prop_mesh(src: Mesh, overrides: Dictionary) -> Mesh:
+	var dup: Mesh = src.duplicate() as Mesh
+	for s in range(dup.get_surface_count()):
+		var sm: Material = dup.surface_get_material(s)
+		if sm == null:
+			continue
+		var mname: String = sm.resource_name
+		for prefix in overrides:
+			if mname == prefix or mname.begins_with(prefix + "."):
+				dup.surface_set_material(s, overrides[prefix])
+				break
+	return dup
+
+
+func _spawn_custom_prop(parent: Node3D, prop_id: String, pos: Vector3, rot_y_deg: float, overrides: Dictionary) -> bool:
+	var src_mesh: Mesh = AssetRegistry.get_prop_mesh(prop_id)
+	if src_mesh == null:
+		return false
+	var mi := MeshInstance3D.new()
+	mi.name = "Prop_" + prop_id
+	mi.mesh = _prepare_prop_mesh(src_mesh, overrides)
+	mi.position = pos
+	mi.rotation_degrees = Vector3(0.0, rot_y_deg, 0.0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	custom_props_loaded += 1
+	return true
+
+
+func _spawn_batched_prop_mm(parent: Node3D, node_name: String, prop_id: String, transforms: Array[Transform3D], overrides: Dictionary) -> bool:
+	var src_mesh: Mesh = AssetRegistry.get_prop_mesh(prop_id)
+	if src_mesh == null or transforms.is_empty():
+		return false
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = node_name
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.instance_count = transforms.size()
+	mm.mesh = _prepare_prop_mesh(src_mesh, overrides)
+	for i in range(transforms.size()):
+		mm.set_instance_transform(i, transforms[i])
+	mmi.multimesh = mm
+	parent.add_child(mmi)
+	custom_props_loaded += 1
+	return true
+
+
 func _make_box_mesh(parent: Node3D, size: Vector3, pos: Vector3, color: Color, roughness: float = 0.75, metallic: float = 0.08, emit: Color = Color.BLACK, emit_energy: float = 0.0, shadows: bool = false) -> MeshInstance3D:
 	if _env_unit_box == null:
 		_env_unit_box = BoxMesh.new()
@@ -195,21 +260,7 @@ func _make_box_mesh(parent: Node3D, size: Vector3, pos: Vector3, color: Color, r
 	var mi := MeshInstance3D.new()
 	mi.mesh = _env_unit_box
 	mi.scale = size
-	var mkey: String = "%s|%.2f|%.2f|%s|%.2f" % [color.to_html(true), roughness, metallic, emit.to_html(false), emit_energy]
-	var mat: StandardMaterial3D
-	if _env_mat_cache.has(mkey):
-		mat = _env_mat_cache[mkey]
-	else:
-		mat = StandardMaterial3D.new()
-		mat.albedo_color = color
-		mat.roughness = roughness
-		mat.metallic = metallic
-		if emit_energy > 0.01:
-			mat.emission_enabled = true
-			mat.emission = emit
-			mat.emission_energy_multiplier = emit_energy
-		_env_mat_cache[mkey] = mat
-	mi.material_override = mat
+	mi.material_override = _cached_env_mat(color, roughness, metallic, emit, emit_energy)
 	mi.position = pos
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
@@ -259,56 +310,118 @@ func _build_city_environment() -> void:
 	var plaza := Node3D.new()
 	plaza.name = "CentralPlaza"
 	env_root.add_child(plaza)
-	var ped := MeshInstance3D.new()
-	var ped_mesh := CylinderMesh.new()
-	ped_mesh.top_radius = 3.2
-	ped_mesh.bottom_radius = 3.6
-	ped_mesh.height = 0.45
-	ped_mesh.radial_segments = 16
-	ped.mesh = ped_mesh
-	var ped_mat := StandardMaterial3D.new()
-	ped_mat.albedo_color = Color(0.12, 0.16, 0.24)
-	ped_mat.metallic = 0.3
-	ped_mat.roughness = 0.4
-	ped.material_override = ped_mat
-	ped.position = Vector3(0.0, 0.22, 0.0)
-	plaza.add_child(ped)
+	var monument_scene: PackedScene = AssetRegistry.get_prop_scene("nexus_monument")
+	if monument_scene != null:
+		var m_inst := monument_scene.instantiate() as Node3D
+		if m_inst != null:
+			var m_overrides: Dictionary = {
+				"Mat_PropDark": _cached_env_mat(Color(0.11, 0.14, 0.22), 0.45, 0.32),
+				"Mat_PropBase": _cached_env_mat(Color(0.16, 0.22, 0.32), 0.38, 0.38),
+				"Mat_PropAccent": _cached_env_mat(Color(0.24, 0.44, 0.58), 0.30, 0.48),
+				"Mat_PropNeon": _cached_env_mat(Color(0.0, 0.94, 1.0), 0.14, 0.15, Color(0.0, 0.92, 1.0), 2.3),
+			}
+			for child in m_inst.get_children():
+				if child is MeshInstance3D:
+					var cmi := child as MeshInstance3D
+					cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					if cmi.mesh != null:
+						cmi.mesh = _prepare_prop_mesh(cmi.mesh, m_overrides)
+			plaza.add_child(m_inst)
+			_central_crystal = m_inst.find_child("NexusCrystal*", true, false) as Node3D
+			custom_props_loaded += 1
+	if _central_crystal == null:
+		var ped := MeshInstance3D.new()
+		var ped_mesh := CylinderMesh.new()
+		ped_mesh.top_radius = 3.2
+		ped_mesh.bottom_radius = 3.6
+		ped_mesh.height = 0.45
+		ped_mesh.radial_segments = 16
+		ped.mesh = ped_mesh
+		var ped_mat := StandardMaterial3D.new()
+		ped_mat.albedo_color = Color(0.12, 0.16, 0.24)
+		ped_mat.metallic = 0.3
+		ped_mat.roughness = 0.4
+		ped.material_override = ped_mat
+		ped.position = Vector3(0.0, 0.22, 0.0)
+		plaza.add_child(ped)
 
-	var ring := MeshInstance3D.new()
-	var r_mesh := TorusMesh.new()
-	r_mesh.inner_radius = 2.75
-	r_mesh.outer_radius = 3.0
-	ring.mesh = r_mesh
-	var r_mat := StandardMaterial3D.new()
-	r_mat.albedo_color = Color(0.0, 0.92, 1.0)
-	r_mat.emission_enabled = true
-	r_mat.emission = Color(0.0, 0.92, 1.0)
-	r_mat.emission_energy_multiplier = 2.4
-	ring.material_override = r_mat
-	ring.position = Vector3(0.0, 0.48, 0.0)
-	plaza.add_child(ring)
+		var ring := MeshInstance3D.new()
+		var r_mesh := TorusMesh.new()
+		r_mesh.inner_radius = 2.75
+		r_mesh.outer_radius = 3.0
+		ring.mesh = r_mesh
+		var r_mat := StandardMaterial3D.new()
+		r_mat.albedo_color = Color(0.0, 0.92, 1.0)
+		r_mat.emission_enabled = true
+		r_mat.emission = Color(0.0, 0.92, 1.0)
+		r_mat.emission_energy_multiplier = 2.4
+		ring.material_override = r_mat
+		ring.position = Vector3(0.0, 0.48, 0.0)
+		plaza.add_child(ring)
 
-	_central_crystal = Node3D.new()
-	_central_crystal.name = "NexusCrystal"
-	_central_crystal.position = Vector3(0.0, 2.7, 0.0)
-	plaza.add_child(_central_crystal)
-	var cry := _make_box_mesh(_central_crystal, Vector3(1.15, 2.1, 1.15), Vector3.ZERO, Color(0.0, 0.95, 1.0), 0.15, 0.3, Color(0.1, 0.85, 1.0), 2.2)
-	cry.rotation_degrees = Vector3(18.0, 45.0, 18.0)
+		_central_crystal = Node3D.new()
+		_central_crystal.name = "NexusCrystal"
+		_central_crystal.position = Vector3(0.0, 2.7, 0.0)
+		plaza.add_child(_central_crystal)
+		var cry := _make_box_mesh(_central_crystal, Vector3(1.15, 2.1, 1.15), Vector3.ZERO, Color(0.0, 0.95, 1.0), 0.15, 0.3, Color(0.1, 0.85, 1.0), 2.2)
+		cry.rotation_degrees = Vector3(18.0, 45.0, 18.0)
 
-	# 6. Stylized Streetlamps & Modern Trees along the Grand Boulevards
+	# 6. Stylized Streetlamps & Modern Trees along the Grand Boulevards (MultiMesh-batched when custom GLBs exist!)
+	var cyan_lamp_xforms: Array[Transform3D] = []
+	var mag_lamp_xforms: Array[Transform3D] = []
 	for offset in [-34.0, -13.0, 13.0, 34.0]:
-		_spawn_streetlamp(env_root, Vector3(4.3, 0.0, offset), Color(0.0, 0.9, 1.0))
-		_spawn_streetlamp(env_root, Vector3(-4.3, 0.0, offset), Color(0.0, 0.9, 1.0))
-		_spawn_streetlamp(env_root, Vector3(offset, 0.0, 4.3), Color(0.96, 0.35, 0.85))
-		_spawn_streetlamp(env_root, Vector3(offset, 0.0, -4.3), Color(0.96, 0.35, 0.85))
+		# Face luminaire boom arm inward toward the asphalt boulevard!
+		cyan_lamp_xforms.append(Transform3D(Basis(Vector3.UP, deg_to_rad(-90.0)), Vector3(4.3, 0.0, offset)))
+		cyan_lamp_xforms.append(Transform3D(Basis(Vector3.UP, deg_to_rad(90.0)), Vector3(-4.3, 0.0, offset)))
+		mag_lamp_xforms.append(Transform3D(Basis(Vector3.UP, deg_to_rad(180.0)), Vector3(offset, 0.0, 4.3)))
+		mag_lamp_xforms.append(Transform3D(Basis(Vector3.UP, 0.0), Vector3(offset, 0.0, -4.3)))
 
+	var lamp_base_mat := _cached_env_mat(Color(0.18, 0.22, 0.30), 0.48, 0.42)
+	var lamp_dark_mat := _cached_env_mat(Color(0.10, 0.13, 0.19), 0.62, 0.30)
+	var lamp_acc_mat := _cached_env_mat(Color(0.28, 0.35, 0.46), 0.38, 0.48)
+	var cyan_bulb := _cached_env_mat(Color(0.0, 0.9, 1.0), 0.2, 0.0, Color(0.0, 0.9, 1.0), 2.2)
+	var mag_bulb := _cached_env_mat(Color(0.96, 0.35, 0.85), 0.2, 0.0, Color(0.96, 0.35, 0.85), 2.2)
+
+	var ok_cl := _spawn_batched_prop_mm(env_root, "StreetlampsCyanMM", "streetlamp", cyan_lamp_xforms, {
+		"Mat_PropBase": lamp_base_mat, "Mat_PropDark": lamp_dark_mat, "Mat_PropAccent": lamp_acc_mat, "Mat_PropNeon": cyan_bulb
+	})
+	var ok_ml := _spawn_batched_prop_mm(env_root, "StreetlampsMagentaMM", "streetlamp", mag_lamp_xforms, {
+		"Mat_PropBase": lamp_base_mat, "Mat_PropDark": lamp_dark_mat, "Mat_PropAccent": lamp_acc_mat, "Mat_PropNeon": mag_bulb
+	})
+	if ok_cl and ok_ml:
+		if not _lamp_mats.has(cyan_bulb):
+			_lamp_mats.append(cyan_bulb)
+		if not _lamp_mats.has(mag_bulb):
+			_lamp_mats.append(mag_bulb)
+	else:
+		for offset in [-34.0, -13.0, 13.0, 34.0]:
+			_spawn_streetlamp(env_root, Vector3(4.3, 0.0, offset), Color(0.0, 0.9, 1.0))
+			_spawn_streetlamp(env_root, Vector3(-4.3, 0.0, offset), Color(0.0, 0.9, 1.0))
+			_spawn_streetlamp(env_root, Vector3(offset, 0.0, 4.3), Color(0.96, 0.35, 0.85))
+			_spawn_streetlamp(env_root, Vector3(offset, 0.0, -4.3), Color(0.96, 0.35, 0.85))
+
+	var tree_xforms: Array[Transform3D] = []
+	var tree_idx: int = 0
 	for tx in [-43.5, 43.5]:
 		for tz in [-30.0, -14.0, 14.0, 30.0]:
-			_spawn_stylized_tree(env_root, Vector3(tx, 0.0, tz))
-	# Perimeter avenue greenery along North & South rims
+			tree_xforms.append(Transform3D(Basis(Vector3.UP, float(tree_idx) * 0.9), Vector3(tx, 0.0, tz)))
+			tree_idx += 1
 	for tx in [-33.0, -13.0, 13.0, 33.0]:
-		_spawn_stylized_tree(env_root, Vector3(tx, 0.0, 36.2))
-		_spawn_stylized_tree(env_root, Vector3(tx, 0.0, -36.2))
+		tree_xforms.append(Transform3D(Basis(Vector3.UP, float(tree_idx) * 1.1), Vector3(tx, 0.0, 36.2)))
+		tree_idx += 1
+		tree_xforms.append(Transform3D(Basis(Vector3.UP, float(tree_idx) * 1.3), Vector3(tx, 0.0, -36.2)))
+		tree_idx += 1
+
+	var ok_trees := _spawn_batched_prop_mm(env_root, "TreePlantersMM", "tree_planter", tree_xforms, {
+		"Mat_PropBase": _cached_env_mat(Color(0.16, 0.21, 0.28), 0.68, 0.14),
+		"Mat_PropDark": _cached_env_mat(Color(0.10, 0.13, 0.18), 0.85, 0.05),
+		"Mat_PropNeon": _cached_env_mat(Color(0.12, 0.85, 0.72), 0.2, 0.0, Color(0.12, 0.85, 0.72), 1.0),
+		"Mat_PropTrunk": _cached_env_mat(Color(0.32, 0.22, 0.16), 0.88, 0.04),
+		"Mat_PropFoliage": BuildingMeshBuilder._mat(Color(0.14, 0.56, 0.44), 0.05, 0.75),
+	})
+	if not ok_trees:
+		for xf in tree_xforms:
+			_spawn_stylized_tree(env_root, xf.origin)
 
 	# Illuminated Crosswalk Zebra Strips around Central Plaza
 	for cw in [-1.8, -0.6, 0.6, 1.8]:
@@ -319,15 +432,25 @@ func _build_city_environment() -> void:
 
 	# Harbor Industrial Waterfront Freight Piers, Cranes & Stacked Shipping Containers (NW District Personality)
 	var container_cols: Array[Color] = [Color(0.92, 0.45, 0.16), Color(0.14, 0.56, 0.64), Color(0.88, 0.72, 0.18)]
+	var cont_dark := _cached_env_mat(Color(0.14, 0.16, 0.20), 0.65, 0.35)
 	for pier_idx in range(2):
 		var pier_x: float = -34.0 if pier_idx == 0 else -18.0
 		_make_box_mesh(env_root, Vector3(5.6, 0.65, 8.2), Vector3(pier_x, -0.5, -43.5), Color(0.14, 0.17, 0.24), 0.8)
 		_make_box_mesh(env_root, Vector3(0.55, 5.4, 0.55), Vector3(pier_x - 1.5, 2.3, -44.2), Color(0.85, 0.62, 0.16), 0.45, 0.35)
 		_make_box_mesh(env_root, Vector3(5.6, 0.45, 0.55), Vector3(pier_x + 0.5, 4.9, -44.2), Color(0.95, 0.72, 0.18), 0.4, 0.35)
 		_make_box_mesh(env_root, Vector3(0.35, 0.35, 0.35), Vector3(pier_x - 1.5, 5.25, -44.2), Color(1.0, 0.75, 0.18), 0.2, 0.0, Color(1.0, 0.75, 0.18), 1.8)
-		# Stacked colorful cargo containers on pier
-		_make_box_mesh(env_root, Vector3(1.4, 1.1, 2.8), Vector3(pier_x + 1.4, 0.4, -42.6), container_cols[pier_idx % 3], 0.6, 0.2)
-		_make_box_mesh(env_root, Vector3(1.4, 1.1, 2.8), Vector3(pier_x + 1.4, 1.52, -42.8), container_cols[(pier_idx + 1) % 3], 0.6, 0.2)
+		# Stacked colorful corrugated cargo containers on pier (custom Blender prop with procedural fallback!)
+		var c1_ok := _spawn_custom_prop(env_root, "shipping_container", Vector3(pier_x + 1.4, -0.18, -42.6), 0.0, {
+			"Mat_PropBase": _cached_env_mat(container_cols[pier_idx % 3], 0.56, 0.22),
+			"Mat_PropDark": cont_dark,
+		})
+		var c2_ok := _spawn_custom_prop(env_root, "shipping_container", Vector3(pier_x + 1.4, 0.96, -42.8), 6.0, {
+			"Mat_PropBase": _cached_env_mat(container_cols[(pier_idx + 1) % 3], 0.56, 0.22),
+			"Mat_PropDark": cont_dark,
+		})
+		if not (c1_ok and c2_ok):
+			_make_box_mesh(env_root, Vector3(1.4, 1.1, 2.8), Vector3(pier_x + 1.4, 0.4, -42.6), container_cols[pier_idx % 3], 0.6, 0.2)
+			_make_box_mesh(env_root, Vector3(1.4, 1.1, 2.8), Vector3(pier_x + 1.4, 1.52, -42.8), container_cols[(pier_idx + 1) % 3], 0.6, 0.2)
 
 	# District-Specific Landmarks & Street Ambience (Distinct Identity Across All 4 Quadrants!)
 	_build_district_decorations(env_root)
@@ -343,13 +466,20 @@ func _build_city_environment() -> void:
 
 
 func _build_district_decorations(parent: Node3D) -> void:
-	# 1. Neon Quarter (SW): Cozy urban planter benches & glowing cyan welcome corner pylons
+	# 1. Neon Quarter (SW): Contoured glowing cyan urban benches & corner gateway pylon
+	var bench_mats: Dictionary = {
+		"Mat_PropBase": _cached_env_mat(Color(0.16, 0.22, 0.30), 0.65, 0.18),
+		"Mat_PropAccent": _cached_env_mat(Color(0.24, 0.34, 0.46), 0.50, 0.28),
+		"Mat_PropDark": _cached_env_mat(Color(0.10, 0.13, 0.19), 0.72, 0.25),
+		"Mat_PropNeon": _cached_env_mat(Color(0.0, 0.90, 1.0), 0.2, 0.0, Color(0.0, 0.90, 1.0), 1.4),
+	}
 	for bz in [12.5, 29.0]:
-		_make_box_mesh(parent, Vector3(0.7, 0.42, 2.0), Vector3(-4.6, 0.21, bz), Color(0.16, 0.22, 0.30), 0.7)
-		_make_box_mesh(parent, Vector3(0.74, 0.08, 2.04), Vector3(-4.6, 0.44, bz), Color(0.0, 0.90, 1.0), 0.2, 0.0, Color(0.0, 0.90, 1.0), 1.3)
+		if not _spawn_custom_prop(parent, "bench", Vector3(-4.6, 0.0, bz), 180.0, bench_mats):
+			_make_box_mesh(parent, Vector3(0.7, 0.42, 2.0), Vector3(-4.6, 0.21, bz), Color(0.16, 0.22, 0.30), 0.7)
+			_make_box_mesh(parent, Vector3(0.74, 0.08, 2.04), Vector3(-4.6, 0.44, bz), Color(0.0, 0.90, 1.0), 0.2, 0.0, Color(0.0, 0.90, 1.0), 1.3)
 	_spawn_district_pylon(parent, Vector3(-43.8, 0.0, 36.2), Color(0.0, 0.92, 1.0))
 
-	# 2. Harbor Industrial (NW): Heavy amber floodlight masts & freight barrier bollards
+	# 2. Harbor Industrial (NW): Heavy amber floodlight masts & industrial corner gateway pylon
 	for hz in [-12.5, -29.0]:
 		_make_box_mesh(parent, Vector3(0.28, 4.2, 0.28), Vector3(-43.8, 2.1, hz), Color(0.24, 0.24, 0.28), 0.5, 0.4)
 		var flood := _make_box_mesh(parent, Vector3(0.85, 0.32, 0.5), Vector3(-43.5, 4.25, hz), Color(1.0, 0.74, 0.20), 0.2, 0.0, Color(1.0, 0.74, 0.20), 2.1)
@@ -358,22 +488,53 @@ func _build_district_decorations(parent: Node3D) -> void:
 			_lamp_mats.append(fmat)
 	_spawn_district_pylon(parent, Vector3(-43.8, 0.0, -36.2), Color(0.98, 0.76, 0.20))
 
-	# 3. Midtown Plaza (SE): Vibrant magenta-lit holo-billboard kiosks & luxury promenade pillars
+	# 3. Midtown Plaza (SE): Vibrant magenta-lit holo-billboard kiosks & gateway pylon
+	var kiosk_neon := _cached_env_mat(Color(0.96, 0.28, 0.84), 0.2, 0.0, Color(0.96, 0.28, 0.84), 1.85)
+	if not _lamp_mats.has(kiosk_neon):
+		_lamp_mats.append(kiosk_neon)
+	var kiosk_mats: Dictionary = {
+		"Mat_PropBase": _cached_env_mat(Color(0.20, 0.14, 0.28), 0.45, 0.30),
+		"Mat_PropAccent": _cached_env_mat(Color(0.56, 0.22, 0.58), 0.35, 0.35),
+		"Mat_PropDark": _cached_env_mat(Color(0.11, 0.09, 0.16), 0.60, 0.25),
+		"Mat_PropNeon": kiosk_neon,
+	}
 	for mx in [13.0, 33.5]:
-		_make_box_mesh(parent, Vector3(0.32, 2.6, 0.32), Vector3(mx, 1.3, 4.55), Color(0.20, 0.14, 0.28), 0.4, 0.3)
-		_make_box_mesh(parent, Vector3(1.85, 1.15, 0.16), Vector3(mx, 2.35, 4.55), Color(0.96, 0.28, 0.84), 0.2, 0.0, Color(0.96, 0.28, 0.84), 1.65)
+		if not _spawn_custom_prop(parent, "holo_kiosk", Vector3(mx, 0.0, 4.55), 0.0, kiosk_mats):
+			_make_box_mesh(parent, Vector3(0.32, 2.6, 0.32), Vector3(mx, 1.3, 4.55), Color(0.20, 0.14, 0.28), 0.4, 0.3)
+			_make_box_mesh(parent, Vector3(1.85, 1.15, 0.16), Vector3(mx, 2.35, 4.55), Color(0.96, 0.28, 0.84), 0.2, 0.0, Color(0.96, 0.28, 0.84), 1.65)
 	_spawn_district_pylon(parent, Vector3(43.8, 0.0, 36.2), Color(0.96, 0.32, 0.86))
 
-	# 4. Apex Tech Spire (NE): Futuristic glass transit kiosks & fiber-optic cyan sidewalk rails
+	# 4. Apex Tech Spire (NE): Futuristic cantilevered glass transit shelters & electric-blue pylon
+	var shelter_neon := _cached_env_mat(Color(0.28, 0.78, 1.0), 0.2, 0.0, Color(0.28, 0.78, 1.0), 1.95)
+	if not _lamp_mats.has(shelter_neon):
+		_lamp_mats.append(shelter_neon)
+	var shelter_mats: Dictionary = {
+		"Mat_PropBase": _cached_env_mat(Color(0.20, 0.26, 0.36), 0.40, 0.48),
+		"Mat_PropAccent": _cached_env_mat(Color(0.26, 0.40, 0.58), 0.35, 0.45),
+		"Mat_PropDark": _cached_env_mat(Color(0.11, 0.15, 0.22), 0.60, 0.30),
+		"Mat_PropGlass": _cached_env_mat(Color(0.14, 0.34, 0.56), 0.16, 0.55, Color(0.12, 0.45, 0.68), 0.45),
+		"Mat_PropNeon": shelter_neon,
+	}
 	for ax in [13.0, 33.5]:
-		_make_box_mesh(parent, Vector3(2.4, 0.14, 1.1), Vector3(ax, 2.25, -4.65), Color(0.16, 0.32, 0.52), 0.2, 0.5)
-		_make_box_mesh(parent, Vector3(2.45, 0.08, 0.12), Vector3(ax, 2.32, -4.15), Color(0.28, 0.78, 1.0), 0.2, 0.0, Color(0.28, 0.78, 1.0), 1.9)
-		_make_box_mesh(parent, Vector3(0.14, 2.2, 0.14), Vector3(ax - 1.0, 1.1, -5.0), Color(0.22, 0.28, 0.38), 0.4, 0.5)
-		_make_box_mesh(parent, Vector3(0.14, 2.2, 0.14), Vector3(ax + 1.0, 1.1, -5.0), Color(0.22, 0.28, 0.38), 0.4, 0.5)
+		if not _spawn_custom_prop(parent, "transit_shelter", Vector3(ax, 0.0, -4.65), 0.0, shelter_mats):
+			_make_box_mesh(parent, Vector3(2.4, 0.14, 1.1), Vector3(ax, 2.25, -4.65), Color(0.16, 0.32, 0.52), 0.2, 0.5)
+			_make_box_mesh(parent, Vector3(2.45, 0.08, 0.12), Vector3(ax, 2.32, -4.15), Color(0.28, 0.78, 1.0), 0.2, 0.0, Color(0.28, 0.78, 1.0), 1.9)
+			_make_box_mesh(parent, Vector3(0.14, 2.2, 0.14), Vector3(ax - 1.0, 1.1, -5.0), Color(0.22, 0.28, 0.38), 0.4, 0.5)
+			_make_box_mesh(parent, Vector3(0.14, 2.2, 0.14), Vector3(ax + 1.0, 1.1, -5.0), Color(0.22, 0.28, 0.38), 0.4, 0.5)
 	_spawn_district_pylon(parent, Vector3(43.8, 0.0, -36.2), Color(0.28, 0.74, 1.0))
 
 
 func _spawn_district_pylon(parent: Node3D, pos: Vector3, col: Color) -> void:
+	var neon_m := _cached_env_mat(col, 0.2, 0.0, col, 2.1)
+	var ok := _spawn_custom_prop(parent, "district_pylon", pos, 45.0, {
+		"Mat_PropDark": _cached_env_mat(Color(0.12, 0.16, 0.24), 0.55, 0.35),
+		"Mat_PropBase": _cached_env_mat(Color(0.16, 0.22, 0.32), 0.40, 0.42),
+		"Mat_PropNeon": neon_m,
+	})
+	if ok:
+		if not _lamp_mats.has(neon_m):
+			_lamp_mats.append(neon_m)
+		return
 	_make_box_mesh(parent, Vector3(1.2, 0.5, 1.2), pos + Vector3(0.0, 0.25, 0.0), Color(0.14, 0.18, 0.26), 0.6)
 	_make_box_mesh(parent, Vector3(0.55, 5.2, 0.55), pos + Vector3(0.0, 2.85, 0.0), Color(0.12, 0.16, 0.24), 0.4, 0.4)
 	_make_box_mesh(parent, Vector3(0.62, 0.45, 0.62), pos + Vector3(0.0, 5.1, 0.0), col, 0.2, 0.0, col, 2.1)

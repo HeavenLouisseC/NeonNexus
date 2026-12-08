@@ -24,6 +24,9 @@ static func run_all() -> Dictionary:
 		_test_living_city_density_and_activity,
 		_test_procedural_audio_and_settings,
 		_test_day_night_illumination,
+		_test_phase12_blender_assets_integrity,
+		_test_phase12_procedural_fallback_parity,
+		_test_phase12_custom_emission_and_ghost,
 	]
 
 	for fn in tests:
@@ -481,4 +484,120 @@ static func _test_day_night_illumination() -> Dictionary:
 		"name": "Dynamic Day/Night Window Illumination",
 		"ok": ok,
 		"detail": "window_emit day=%.2f -> night=%.2f" % [day_e, night_e],
+	}
+
+
+static func _test_phase12_blender_assets_integrity() -> Dictionary:
+	AssetRegistry.force_procedural_fallback = false
+	var sig_ids: Array[String] = [
+		"convenience_store", "coffee_shop", "manufacturing_plant",
+		"arcade", "tech_hq", "bank", "corporate_hq",
+	]
+	var bld_ok: int = 0
+	var rising_ok: int = 0
+	for bid in sig_ids:
+		var def := BusinessCatalog.get_definition(bid)
+		var prev_h: float = 0.0
+		var all_glb: bool = true
+		var strictly_up: bool = true
+		for lv in range(1, 6):
+			var holder := Node3D.new()
+			var h: float = BuildingMeshBuilder.build_building(holder, def, lv)
+			if str(holder.get_meta("asset_source", "")) != "blender_glb":
+				all_glb = false
+			if h <= prev_h:
+				strictly_up = false
+			prev_h = h
+			holder.free()
+		if all_glb:
+			bld_ok += 1
+		if strictly_up:
+			rising_ok += 1
+
+	var veh_ok: bool = AssetRegistry.has_all_vehicles()
+	var ped_ok: bool = AssetRegistry.has_pedestrian_kit()
+	var prop_ok: int = 0
+	for pid in AssetRegistry.PROP_ASSETS:
+		if AssetRegistry.get_prop_scene(str(pid)) != null:
+			prop_ok += 1
+
+	var ok: bool = (bld_ok == 7 and rising_ok == 7 and veh_ok and ped_ok and prop_ok == 8)
+	return {
+		"name": "Phase 12 Blender GLB Asset Integrity (21 Assets)",
+		"ok": ok,
+		"detail": "buildings=%d/7 rising=%d/7 vehicles=%s peds=%s props=%d/8" % [
+			bld_ok, rising_ok, str(veh_ok), str(ped_ok), prop_ok
+		],
+	}
+
+
+static func _test_phase12_procedural_fallback_parity() -> Dictionary:
+	GameState.new_game(true)
+	GameState.construct_building("neon_quarter_0_0", "convenience_store")
+	GameState.quick_hire_for_plot("neon_quarter_0_0")
+	GameState.quick_hire_for_plot("neon_quarter_0_0")
+	var fin_custom: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+	var def := BusinessCatalog.get_definition("convenience_store")
+
+	# Deliberate missing path test must fail safely and return null
+	var missing_scene := AssetRegistry.load_scene("res://assets/3d/buildings/nonexistent_fallback_test.glb")
+
+	# Deliberate full procedural fallback mode
+	AssetRegistry.force_procedural_fallback = true
+	var fb_bldg := Node3D.new()
+	var fb_h: float = BuildingMeshBuilder.build_building(fb_bldg, def, 3)
+	var bldg_src: String = str(fb_bldg.get_meta("asset_source", ""))
+	fb_bldg.free()
+
+	var sim := LivingCitySim.new()
+	sim.setup(false)
+	var sim_stats: Dictionary = sim.get_active_stats()
+	sim.free()
+
+	var fin_fb: Dictionary = EconomyManager.calculate_building_financials("neon_quarter_0_0")
+	AssetRegistry.force_procedural_fallback = false
+
+	var ok: bool = (
+		missing_scene == null
+		and bldg_src == "procedural_fallback"
+		and fb_h > 3.0
+		and str(sim_stats.get("vehicle_source", "")) == "procedural_fallback"
+		and str(sim_stats.get("pedestrian_source", "")) == "procedural_fallback"
+		and is_equal_approx(float(fin_custom["daily_revenue"]), float(fin_fb["daily_revenue"]))
+		and is_equal_approx(float(fin_custom["daily_profit"]), float(fin_fb["daily_profit"]))
+	)
+	return {
+		"name": "Phase 12 Procedural Fallback & Economy Parity",
+		"ok": ok,
+		"detail": "bldg=%s veh=%s ped=%s rev_match=%s profit_match=%s" % [
+			bldg_src, str(sim_stats.get("vehicle_source", "")), str(sim_stats.get("pedestrian_source", "")),
+			str(is_equal_approx(float(fin_custom["daily_revenue"]), float(fin_fb["daily_revenue"]))),
+			str(is_equal_approx(float(fin_custom["daily_profit"]), float(fin_fb["daily_profit"])))
+		],
+	}
+
+
+static func _test_phase12_custom_emission_and_ghost() -> Dictionary:
+	AssetRegistry.force_procedural_fallback = false
+	var def := BusinessCatalog.get_definition("tech_hq")
+	var holder := Node3D.new()
+	BuildingMeshBuilder.build_building(holder, def, 4)
+	var src: String = str(holder.get_meta("asset_source", ""))
+	BuildingMeshBuilder.set_night_factor(0.0)
+	var day_e: float = BuildingMeshBuilder._window_mats[0].emission_energy_multiplier if not BuildingMeshBuilder._window_mats.is_empty() else 0.0
+	BuildingMeshBuilder.set_night_factor(1.0)
+	var night_e: float = BuildingMeshBuilder._window_mats[0].emission_energy_multiplier if not BuildingMeshBuilder._window_mats.is_empty() else 0.0
+	holder.free()
+
+	var ghost := BuildingMeshBuilder.build_preview_ghost(def)
+	BuildingMeshBuilder.tint_ghost(ghost, false)
+	var ghost_ok: bool = (ghost != null and ghost.get_child_count() > 0)
+	if ghost != null:
+		ghost.free()
+
+	var ok: bool = (src == "blender_glb" and night_e > day_e * 2.5 and ghost_ok)
+	return {
+		"name": "Phase 12 Custom GLB Night Emission & Ghost Preview",
+		"ok": ok,
+		"detail": "src=%s emit=%.2f->%.2f ghost=%s" % [src, day_e, night_e, str(ghost_ok)],
 	}

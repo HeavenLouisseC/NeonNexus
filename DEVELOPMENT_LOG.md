@@ -115,3 +115,44 @@
   - **24-Building Heavy Stress Static RAM**: `228.9 MB` (down `-10.0 MB` vs Phase 10's `238.9 MB` and `-20.6 MB` vs pre-Phase 10's `249.5 MB`).
 - **Visual Captures Inspected (1600x900)**: Verified Main Menu with living pedestrians/traffic, Available Plot `$2,900` Inspector bounds fix, Sunlit Daytime living city, Electric Nighttime illuminated city with steam/traffic/cash popups, and 4-channel Audio Mixer + Density Settings panel.
 
+---
+
+## Phase 12 — Professional 3D Asset Pipeline: Blender to Godot (Completed)
+- **Date**: 2026-12-08
+- **Branch**: `feat/phase-12-blender-asset-pipeline` (branched cleanly from merged `main` at `d69518e`, preserving Phase 10 `64a8e3e` and Phase 11 `d54f9ba`).
+- **Dual-MCP Discovery & Tooling**:
+  - **Blender MCP (`blender`)**: Connected live to **Blender 5.2.3 LTS** (`127.0.0.1:9876`, native addon v2.3, protocol 19). Used `get_addon_status`, `get_scene_info`, `execute_blender_code`, and `look` for modeling, UV projection, visual multi-angle inspection, and native `bpy.ops.export_scene.gltf(export_format='GLB')` export.
+  - **Godot MCP Toolkit (`godot-mcp-toolkit`)**: Live Godot 4.7.2 editor (`PID 24676`) had its plugin listening on `127.0.0.1:6551`, while the untouched `.mcp.json` server targeted default port `127.0.0.1:6550` (`CONNECT_FAILED`). Preserved `.mcp.json` untouched per policy and executed Godot `4.7.2-stable` CLI (`--headless --import` + GPU visual/QA test runs) for all `.glb` imports, automated tests, benchmarks, and 1600x900 screenshots.
+
+### Pipeline Architecture & Assets Delivered
+1. **Standards & Audit Documentation**: Authored `PHASE_12_ASSET_AUDIT.md`, `PHASE_12_ASSET_PLAN.md`, `PHASE_12_ASSET_CATALOG.md`, `assets/3d/materials/MATERIAL_CONVENTIONS.md`, and `assets/3d/animations/ANIMATION_CONVENTIONS.md`.
+2. **Fault-Tolerant Asset Resolver (`scripts/core/asset_registry.gd`)**:
+   - Central cached `.glb` `PackedScene` and named-mesh extractor supporting `force_procedural_fallback` for deterministic QA testing.
+   - Maps Blender semantic material slots (`Mat_Base`, `Mat_Accent`, `Mat_Dark`, `Mat_Glass`, `Mat_WarmWindow`, `Mat_Neon`, `Mat_Foliage`, `Mat_Veh*`, `Mat_Ped*`, `Mat_Prop*`) onto shared O(1) runtime materials so Day/Dusk/Night emission scaling, per-business palettes, and placement ghost previews work identically on custom Blender meshes with **0 bitmap textures**.
+3. **21 Custom `.glb` Assets Exported & Imported (`21/21` clean `.glb.import` files, `~1.23 MB` total)**:
+   - **7 Signature Buildings (`assets/3d/buildings/`)**: Retail Store (`1,840` tris), Hospitality Bistro (`1,628` tris), Industrial Factory (`1,628` tris + silo `ActivityRotor`), Entertainment Venue (`2,476` tris + Lv1 beacon `ActivityRotor`), Technology HQ (`1,948` tris + Lv1 scanner `ActivityRotor`), Financial Institution (`1,464` tris), and Corporate HQ (`1,608` tris). Each preserves all 5 modular upgrade tiers (`Tier1_Base`–`Tier5_Upgrade` + `RoofOnly_Lv1`) while `warehouse`, `industrial_farm`, and `residential` remain cleanly procedural.
+   - **4 Vehicle Classes (`assets/3d/vehicles/`)**: Cyber Sedan (`336` tris), Executive SUV (`348` tris), Metro Transit Shuttle (`404` tris), Industrial Delivery Van (`372` tris), batched into 4 per-class `MultiMeshInstance3D` nodes in `LivingCitySim` with dynamic night headlight/taillight scaling and fleet color tinting.
+   - **2 Pedestrian Assets (`assets/3d/characters/`)**: MultiMesh-ready modular `char_pedestrian_kit.glb` (`516` tris, hip-pivoted boots + jacket torso + swept-hair/visor head, **+0 draw calls** over Phase 11) plus animated 24-frame `WalkCycle` reference `char_pedestrian_citizen.glb`.
+   - **8 Environment & District Props (`assets/3d/environment/`, `assets/3d/districts/`)**: `prop_streetlamp` (batched into 2 MultiMeshes for 16 boulevard lamps), `prop_tree_planter` (batched into 1 MultiMesh for 16 perimeter trees), `prop_bench`, `prop_shipping_container`, `prop_holo_kiosk`, `prop_transit_shelter`, `prop_district_pylon`, and animated `prop_nexus_monument`.
+   - Retained clean master source at `tools/blender/neon_nexus_master_assets.blend` (`305.2 KB`) behind `tools/blender/.gdignore` and excluded from `export_presets.cfg`.
+
+### Structural Issues Caught & Resolved During Staged Gates
+- **Stage 3/4 Visual Gate**: Fixed Tier 3 Retail Store atrium columns covering glass, replaced full-area neon roof slab with crisp perimeter `neon_collar` strips across all buildings, cut per-tier materials to `<= 5–6` slots, and restricted directional shadow casting to structural tiers (`Tier1`–`Tier3`), dropping Stage 4 draw calls from `533 -> 391` and RAM from `112.7 MB -> 100.7 MB`.
+- **Stage 5 Export Guard**: Fixed `NNTools.stats_and_export` to unhide target collections before selection and assert non-empty export sizes (`> 2 KB`), preventing empty exports from hidden collections.
+- **Stage 8 Import Hygiene**: Relocated master `.blend` out of `assets/3d/` into `tools/blender/` with `.gdignore` so headless Godot never invokes the `.blend` auto-importer.
+- **Stage 9 Visual QA**: Caught plaza pedestrians (`r = 4.25 m`) grazing roundabout vehicles (`r ≈ 4.10 m`) in the Central Plaza close-up; moved plaza walkers cleanly onto the elevated octagonal plaza promenade (`r = 3.32 m, y = 0.36 m`), verified zero overlap in re-capture.
+
+### Phase 12 Regression Tests & Benchmarks (Intel Iris Xe, GL Compatibility, 1600x900)
+- **Automated QA Suite (`tests/qa_verifier.gd` via `tests/phase12_visual_runner.tscn`)**: **15 / 15 PASS**, `0` failures:
+  - All 12 Phase 10/11 economy, save/load, density, audio, and day/night tests: **PASS**
+  - Test 13 (`Phase 12 Blender GLB Asset Integrity`): **PASS** (`buildings=7/7`, `rising=7/7`, `vehicles=true`, `peds=true`, `props=8/8`)
+  - Test 14 (`Phase 12 Procedural Fallback & Economy Parity`): **PASS** (`bldg/veh/ped = procedural_fallback`, `rev_match=true`, `profit_match=true`)
+  - Test 15 (`Phase 12 Custom GLB Night Emission & Ghost Preview`): **PASS** (`src=blender_glb`, `emit=0.16->0.77`, `ghost=true`)
+- **Steady-State Performance Comparison (Phase 11 12-Bldg Procedural vs. Phase 12 16-Bldg Full Blender City)**:
+  - **Medium Density (`58` peds, `32` vehs, `10` steam, `2` drones)**: **`59.0–60.0 FPS`**, `421–442` draw calls, `51,676–53,568` primitives, **`102.5 MB` static RAM** (vs Phase 11 `60.0 FPS`, `360` draw calls, `104.5 MB` RAM).
+  - **High Density (`84` peds, `44` vehs, `14` steam, `2` drones)**: **`60.0 FPS`**, `419–440` draw calls, `51,244–53,136` primitives, **`102.5 MB` static RAM** (vs Phase 11 `58.0 FPS`, `341` draw calls, `104.5 MB` RAM).
+  - **24-Building Heavy Stress Static RAM**: **`226.1 MB`** (down `-2.8 MB` vs Phase 11's `228.9 MB`).
+  - **Inspector Right-Edge Bounds**: `pos_x=1258.0, width=330.0, right=1588.0 / 1600.0 (within_bounds=true)`.
+- **Visual Captures Inspected (8 × 1600x900)**: Main Menu skyline, Neon Quarter Retail/Bistro, Harbor Industrial Factories/Piers, Midtown Plaza Dusk Entertainment/Hotel, Apex Tech Spire Corporate HQ/Bank/Tech HQ, Central Plaza Roundabout Traffic & Pedestrians close-up, Full City Daytime, and Full City Nighttime.
+
+
