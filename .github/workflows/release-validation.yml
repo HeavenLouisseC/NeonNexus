@@ -1,0 +1,129 @@
+name: Release Validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: "4.7.2-stable"
+  GODOT_MCP_RUNTIME: "0"
+
+jobs:
+  validate-repository:
+    name: Validate Structure, Presets & Security Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify required release files & export presets
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+
+          required = [
+              "LICENSE",
+              "README.md",
+              "ROADMAP.md",
+              "DEVELOPMENT_LOG.md",
+              "project.godot",
+              "export_presets.cfg",
+              "tools/export_build.ps1",
+              "tools/export_windows_debug.bat",
+              "tools/export_windows_release.bat",
+              "tools/export_android_debug.bat",
+              "tools/export_android_release.bat",
+              "tools/export_android_aab.bat",
+              "docs/WINDOWS_EXPORT_GUIDE.md",
+              "docs/ANDROID_EXPORT_GUIDE.md",
+              "docs/ANDROID_SIGNING_GUIDE.md",
+              "docs/EXPORT_BUILD_WORKFLOW.md",
+              "docs/releases/WINDOWS_INSTALLATION.md",
+              "docs/releases/ANDROID_INSTALLATION.md",
+          ]
+          missing = [p for p in required if not os.path.isfile(p)]
+          if missing:
+              print("ERROR: Missing required files:", missing)
+              sys.exit(1)
+
+          presets = open("export_presets.cfg", encoding="utf-8").read()
+          for name in [
+              "Windows Desktop (Debug)",
+              "Windows Desktop (Release)",
+              "Android Debug APK",
+              "Android Release APK",
+              "Android Release AAB",
+          ]:
+              if f'name="{name}"' not in presets:
+                  print(f"ERROR: Missing export preset: {name}")
+                  sys.exit(1)
+
+          # Reject committed signing credentials in export_presets.cfg
+          bad_ks = re.findall(r'^keystore/\w+\s*=\s*"[^"]+"', presets, re.M)
+          if bad_ks:
+              print("ERROR: Non-empty keystore field found in export_presets.cfg:", bad_ks)
+              sys.exit(1)
+
+          # Reject Windows-illegal characters (e.g. colons) in export_path
+          for m in re.finditer(r'^export_path="([^"]+)"', presets, re.M):
+              ep = m.group(1)
+              if ":" in ep or "\\" in ep:
+                  print(f"ERROR: Unsafe export_path in export_presets.cfg: {ep}")
+                  sys.exit(1)
+
+          # Reject accidental committed binaries or keystores
+          forbidden_exts = (".keystore", ".jks", ".p12", ".pfx", ".apk", ".aab", ".exe", ".pck")
+          leaked = []
+          for root, dirs, files in os.walk("."):
+              dirs[:] = [d for d in dirs if d not in (".git", ".godot", "builds", "release", "android")]
+              for f in files:
+                  if f.lower().endswith(forbidden_exts):
+                      leaked.append(os.path.join(root, f))
+          if leaked:
+              print("ERROR: Forbidden binary/keystore files tracked in repo:", leaked)
+              sys.exit(1)
+
+          print("OK: Repository structure, export presets, and security hygiene checks passed.")
+          PY
+
+  qa-suite:
+    name: Headless Godot 4.7.2 QA Suite (36 Tests)
+    runs-on: ubuntu-latest
+    needs: validate-repository
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Godot 4.7.2-stable Linux binary
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/godot-ci
+          key: godot-linux-${{ env.GODOT_VERSION }}
+
+      - name: Download & SHA-512 verify Godot 4.7.2-stable
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/godot-ci
+          cd ~/.cache/godot-ci
+          curl -fSL -o Godot_v${GODOT_VERSION}_linux.x86_64.zip \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fSL -o SHA512-SUMS.txt \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/SHA512-SUMS.txt"
+          grep "Godot_v${GODOT_VERSION}_linux.x86_64.zip" SHA512-SUMS.txt | sha512sum -c -
+          unzip -o Godot_v${GODOT_VERSION}_linux.x86_64.zip
+          chmod +x Godot_v${GODOT_VERSION}_linux.x86_64
+
+      - name: Import project & run 36-test deterministic QA suite
+        run: |
+          GODOT_BIN="$HOME/.cache/godot-ci/Godot_v${GODOT_VERSION}_linux.x86_64"
+          "$GODOT_BIN" --version
+          "$GODOT_BIN" --headless --path . --import --quit
+          PHASE14_MODE=qa "$GODOT_BIN" --headless --path . "res://tests/phase14_benchmark_runner.tscn" | tee qa_output.log
+          grep -q "\[QA_SUMMARY\] passed=36 failed=0 total=36" qa_output.log
