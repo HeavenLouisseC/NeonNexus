@@ -28,16 +28,19 @@ func push_toast(title: String, body: String, kind: String = "info") -> void:
 			accent = UITheme.GOLD
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(310, 0)
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.custom_minimum_size = Vector2(0, 0)
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_theme_stylebox_override("panel", UITheme.make_stylebox(Color(0.06, 0.09, 0.16, 0.94), accent, 8, 2, 12, 9))
 
 	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_theme_constant_override("separation", 2)
 	card.add_child(vb)
 
 	var t_lbl := UITheme.make_label(title, 13, accent.lightened(0.15))
+	t_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	t_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(t_lbl)
 

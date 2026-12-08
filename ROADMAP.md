@@ -3,8 +3,9 @@
 ## Project Environment
 - **Engine**: Godot 4.7.2-stable (`gl_compatibility`, Jolt Physics) + Blender 5.2.3 LTS (`.glb` pipeline)
 - **MCP Integration**: Blender MCP (`127.0.0.1:9876`, native addon v2.3) + Godot MCP Toolkit (`godot_mcp_toolkit` + `@npgamedev/godot-mcp-server`)
-- **Viewport**: 1600x900 (`canvas_items`, `expand`)
-- **Current Branch**: `feat/phase-15-gameplay-progression`
+- **Viewport**: Dynamic responsive scaling (`1600x900` Desktop, `1280x720` Mobile Landscape, `480x854` Mobile Portrait, `canvas_items`, `expand`, dual-orientation `sensor`)
+- **Platforms**: Windows PC (verified standalone) & Android Smartphones (Debug APK verified on Android 16 Emulator; Release APK/AAB presets ready; future iOS architecture-ready)
+- **Current Branch**: `feat/phase-15-cross-platform-expansion`
 
 ---
 
@@ -53,3 +54,10 @@
   - **Demand, Saturation, District Gates & Simulation-Clock R&D**: Added district same-type saturation (`-6%` beyond 2, capped `-18%`), Stage 1/2/3/4 district unlock gates with plot & revenue telemetry, and simulation-clock timed research projects (`12h–48h`, Lab speed boost `1.0x–1.75x`, cancel/refund `75%` Cash / `100%` RP, 2-click confirmations).
   - **Active 4-Rival Competition, Multi-Criteria Progression & Save `v2`**: Added `Nova Horizon Tech` alongside the 3 existing rivals with distinct strategy profiles, discrete presence tiers, deterministic logistic growth, live Player Market Share bars, bounded sector demand pressure, and rival developments feed; upgraded Stages 2–6 to multi-criteria progression with 18 total objectives, persistent `progression_history`, and non-destructive `Save v1 -> v2` migration + pre-mutation corruption protection.
   - **Verification**: Expanded `QAVerifier` to **`30 / 30` PASS** (`0` failures, `EXIT=0`), verified zero rendering draw-call regression vs. Phase 14 (`344–488` draw calls, `59.2 FPS` Default, `0` reload orphans), inspected **7 / 7** UI & gameplay Visual QA screenshots (catching & fixing an unwrapped Overview header), and authored all 6 Phase 15 docs (`docs/PHASE_15_*.md`).
+- [x] **Consolidated Phase 15 — Mobile Adaptation & Cross-Platform Release (`feat/phase-15-cross-platform-expansion`)**:
+  - **Shared Cross-Platform Architecture (`PlatformManager`)**: Centralized OS, touchscreen, orientation, safe-area inset, dynamic `content_scale_size`, and Android lifecycle (`pause`/`resume`/`focus`/`back`) autoload with zero mobile economy fork.
+  - **Touchscreen Controls**: Multi-touch `CityCamera` (1-finger drag pan with `12 px` deadzone, 2-finger pinch zoom & twist, bounded clamping, lift gesture guard) + hover-free `CityWorld` tap selection, preview-then-confirm building placement with `250 ms` anti-double-tap debounce, and compact `Rot L / Rot R / Reset` touch controls; 100% of Windows PC mouse/keyboard controls preserved.
+  - **Responsive Portrait & Landscape UI**: Deliberately redesigned vertical Portrait layout (compact 2-row Top HUD, swipeable bottom navigation bar, full-width contextual bottom-sheet Inspector, stacked full-width scrollable Management Sheets, `>= 44–46 px` touch targets) + Landscape side-by-side layout + non-invasive `MainMenuResponsive` adapter preserving user-owned `scripts/ui/main_menu.gd` untouched.
+  - **Mobile Graphics Presets, Lifecycle & Atomic Saves**: Mobile Low/Med/High rendering presets (`-22%..-28%` DC / `-39%..-51%` tris on Mobile Low, bit-for-bit economy determinism), `SaveManager` v2 atomic temp-file writes + Android pause backup, `0.15 s` resume delta clamp, Android `AudioTrack` WAV tail-padding fix, and deferred mobile audio loops.
+  - **Android Export, Live Emulator Test & Verification**: Configured Android Debug APK, Release APK, and Release AAB presets (zero secrets committed), exported & `apksigner`-verified `builds/android/NeonNexus-debug.apk` (`55.5 MB`, `arm64-v8a` + `x86_64`), verified live on **Android 16 (`1080x2400` / `2400x1080`) Emulator** (install, launch, tap select, atomic save, live Portrait↔Landscape rotation, background/resume, force-close/relaunch), expanded `QAVerifier` to **`36 / 36` PASS**, inspected **`15 / 15`** responsive captures (`0` overflows), and re-verified Windows standalone release.
+- [ ] **Post-Phase 15 Release Steps**: Physical ARM64 Android smartphone profiling, production Google Play AAB signing with private upload key, and future iOS build (requires macOS + Xcode + Apple signing credentials).

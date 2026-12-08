@@ -424,9 +424,16 @@ func set_night_factor(night_0_to_1: float) -> void:
 
 func refresh_from_city_state() -> void:
 	var density_idx: int = AudioManager.env_density if AudioManager != null else 1
+	var mobile_profile: bool = PlatformManager != null and PlatformManager.is_mobile()
 	_cached_density = density_idx
-	var density_mult: float = 0.52 if density_idx == 0 else (1.45 if density_idx == 2 else 1.0)
-	var ped_vis_end: float = 76.0 if density_idx == 0 else (98.0 if density_idx == 1 else 135.0)
+	var density_mult: float
+	var ped_vis_end: float
+	if mobile_profile:
+		density_mult = 0.34 if density_idx == 0 else (0.72 if density_idx == 1 else 1.10)
+		ped_vis_end = 54.0 if density_idx == 0 else (74.0 if density_idx == 1 else 102.0)
+	else:
+		density_mult = 0.52 if density_idx == 0 else (1.45 if density_idx == 2 else 1.0)
+		ped_vis_end = 76.0 if density_idx == 0 else (98.0 if density_idx == 1 else 135.0)
 	for pmmi in _ped_mmi_nodes:
 		if is_instance_valid(pmmi):
 			pmmi.visibility_range_end = ped_vis_end
@@ -437,9 +444,11 @@ func refresh_from_city_state() -> void:
 	_factory_stacks.clear()
 	_warehouse_pads.clear()
 
+	var min_peds: int = 8 if mobile_profile else 12
+	var min_vehs: int = 5 if mobile_profile else 8
 	if demo_mode:
-		_active_ped_count = clampi(int(round(44.0 * density_mult)), 16, MAX_PEDESTRIANS)
-		_active_veh_count = clampi(int(round(24.0 * density_mult)), 10, MAX_VEHICLES)
+		_active_ped_count = clampi(int(round(44.0 * density_mult)), min_peds, MAX_PEDESTRIANS)
+		_active_veh_count = clampi(int(round(24.0 * density_mult)), min_vehs, MAX_VEHICLES)
 		_factory_stacks.append(Vector3(-17.5, 9.8, -10.6))
 		_warehouse_pads.append({"origin": Vector3(-8.5, 6.2, -8.5), "target": Vector3(-8.5, 6.5, 8.5)})
 		_active_steam_count = clampi(int(round(8.0 * density_mult)), 0, MAX_STEAM)
@@ -453,8 +462,8 @@ func refresh_from_city_state() -> void:
 
 	var base_peds: float = lerpf(24.0, 58.0, dev_ratio)
 	var base_vehs: float = lerpf(15.0, 32.0, dev_ratio)
-	_active_ped_count = clampi(int(round(base_peds * density_mult)), 12, MAX_PEDESTRIANS)
-	_active_veh_count = clampi(int(round(base_vehs * density_mult)), 8, MAX_VEHICLES)
+	_active_ped_count = clampi(int(round(base_peds * density_mult)), min_peds, MAX_PEDESTRIANS)
+	_active_veh_count = clampi(int(round(base_vehs * density_mult)), min_vehs, MAX_VEHICLES)
 
 	if AudioManager != null:
 		AudioManager.set_city_activity_level(dev_ratio)
@@ -529,6 +538,8 @@ func get_active_stats() -> Dictionary:
 
 
 func _process(delta: float) -> void:
+	if PlatformManager != null and PlatformManager.is_app_paused():
+		return
 	var dt: float = minf(delta, 0.05)
 	if not demo_mode and GameState.sim_speed == 0:
 		# Pause motion cleanly when player pauses simulation (still feels responsive!)
@@ -537,8 +548,9 @@ func _process(delta: float) -> void:
 	var step: float = dt * speed_scale
 	_sim_time += step
 
-	# Low density preset updates pedestrians on alternating frames (30 Hz with accumulated dt) to halve CPU matrix work
-	if _cached_density == 0:
+	# Low density preset (and Mobile Low/Medium) updates pedestrians on alternating frames (30 Hz) to cut CPU matrix cost
+	var mobile_throttle: bool = PlatformManager != null and PlatformManager.is_mobile() and _cached_density <= 1
+	if _cached_density == 0 or mobile_throttle:
 		_ped_accum_dt += step
 		_ped_skip_toggle = not _ped_skip_toggle
 		if _ped_skip_toggle:

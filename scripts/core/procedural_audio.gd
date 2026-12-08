@@ -8,16 +8,21 @@ extends RefCounted
 const SAMPLE_RATE: int = 22050
 
 
-static func _make_wav(pcm_bytes: PackedByteArray, loop: bool = false) -> AudioStreamWAV:
+static func _make_wav(pcm_bytes: PackedByteArray, loop: bool = false, sample_rate: int = SAMPLE_RATE) -> AudioStreamWAV:
+	# Pad 16 trailing silent 16-bit samples (32 bytes) so native Android AudioTrack resamplers
+	# (e.g. 22050 Hz -> 48000 Hz cubic interpolation) never read past page boundaries.
+	var valid_samples: int = int(pcm_bytes.size() / 2)
+	var padded := PackedByteArray(pcm_bytes)
+	padded.resize((valid_samples + 16) * 2)
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = SAMPLE_RATE
+	wav.mix_rate = sample_rate
 	wav.stereo = false
-	wav.data = pcm_bytes
+	wav.data = padded
 	if loop:
 		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		wav.loop_begin = 0
-		wav.loop_end = int(pcm_bytes.size() / 2)
+		wav.loop_end = maxi(1, valid_samples - 8)
 	return wav
 
 
@@ -28,11 +33,13 @@ static func _write_i16(buf: PackedByteArray, sample_idx: int, sample_f: float) -
 	buf[byte_idx + 1] = (s >> 8) & 0xFF
 
 
-static func build_synthwave_music_loop() -> AudioStreamWAV:
-	# 16-second chill futuristic synthwave chord pad + subtle bass + soft arpeggio
-	# Progression: Cmaj9 -> Am9 -> Fmaj7 -> G6 (4 seconds per bar, seamless loop)
-	var duration: float = 16.0
-	var total_samples: int = int(duration * float(SAMPLE_RATE))
+static func build_synthwave_music_loop(mobile_lightweight: bool = false) -> AudioStreamWAV:
+	# Chill futuristic synthwave chord pad + subtle bass + soft arpeggio
+	# Progression: Cmaj9 -> Am9 -> Fmaj7 -> G6 (seamless loop)
+	var rate: int = 16000 if mobile_lightweight else SAMPLE_RATE
+	var duration: float = 8.0 if mobile_lightweight else 16.0
+	var bar_len: float = duration / 4.0
+	var total_samples: int = int(duration * float(rate))
 	var buf := PackedByteArray()
 	buf.resize(total_samples * 2)
 
@@ -49,12 +56,11 @@ static func build_synthwave_music_loop() -> AudioStreamWAV:
 		[392.00, 493.88, 587.33, 659.25],
 	]
 
-	var bar_len: float = 4.0
 	var arp_step: float = 0.5
 	var lp_state: float = 0.0
 
 	for i in range(total_samples):
-		var t: float = float(i) / float(SAMPLE_RATE)
+		var t: float = float(i) / float(rate)
 		var bar_idx: int = int(floor(t / bar_len)) % 4
 		var bar_t: float = fmod(t, bar_len)
 
@@ -89,13 +95,14 @@ static func build_synthwave_music_loop() -> AudioStreamWAV:
 		var seam: float = clampf(t / 0.06, 0.0, 1.0) * clampf((duration - t) / 0.06, 0.0, 1.0)
 		_write_i16(buf, i, lp_state * seam)
 
-	return _make_wav(buf, true)
+	return _make_wav(buf, true, rate)
 
 
-static func build_city_ambient_loop() -> AudioStreamWAV:
-	# 8-second soothing futuristic city breeze & distant soft traffic murmur
-	var duration: float = 8.0
-	var total_samples: int = int(duration * float(SAMPLE_RATE))
+static func build_city_ambient_loop(mobile_lightweight: bool = false) -> AudioStreamWAV:
+	# Soothing futuristic city breeze & distant soft traffic murmur
+	var rate: int = 16000 if mobile_lightweight else SAMPLE_RATE
+	var duration: float = 4.0 if mobile_lightweight else 8.0
+	var total_samples: int = int(duration * float(rate))
 	var buf := PackedByteArray()
 	buf.resize(total_samples * 2)
 
@@ -105,12 +112,12 @@ static func build_city_ambient_loop() -> AudioStreamWAV:
 	var lp2: float = 0.0
 
 	for i in range(total_samples):
-		var t: float = float(i) / float(SAMPLE_RATE)
+		var t: float = float(i) / float(rate)
 		var white: float = rng.randf_range(-1.0, 1.0)
 		# Two-pole smooth low-pass filter for warm distant urban airflow
 		lp1 = lp1 + 0.045 * (white - lp1)
 		lp2 = lp2 + 0.035 * (lp1 - lp2)
-		# Subtle slow traffic tide modulation (seamless over 8s)
+		# Subtle slow traffic tide modulation
 		var tide: float = 0.72 + 0.28 * sin((t / duration) * TAU)
 		# Soft electric skyline low hum
 		var hum: float = (sin(t * 65.4 * TAU) * 0.04 + sin(t * 98.0 * TAU) * 0.025) * tide
@@ -118,7 +125,7 @@ static func build_city_ambient_loop() -> AudioStreamWAV:
 		var seam: float = clampf(t / 0.12, 0.0, 1.0) * clampf((duration - t) / 0.12, 0.0, 1.0)
 		_write_i16(buf, i, sample * seam)
 
-	return _make_wav(buf, true)
+	return _make_wav(buf, true, rate)
 
 
 static func build_chord_sfx(freqs: Array[float], duration: float = 0.45, volume: float = 0.5, stagger: float = 0.055) -> AudioStreamWAV:

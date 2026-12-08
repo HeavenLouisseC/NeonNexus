@@ -12,6 +12,7 @@ var active_tab: String = ""
 
 var _title_lbl: Label
 var _subtitle_lbl: Label
+var _close_btn: Button
 var _scroll: ScrollContainer
 var _body: VBoxContainer
 var _build_category: String = "All"
@@ -22,39 +23,48 @@ var _confirm_research_id: String = ""
 var _confirm_rival_id: String = ""
 var _dirty_timer: float = 0.0
 var _needs_refresh: bool = false
+var _is_portrait_mode: bool = false
+var _is_touch_mode: bool = false
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(560, 0)
+	custom_minimum_size = Vector2(0, 0)
 	clip_contents = true
 	UITheme.style_panel(self, UITheme.BG_PANEL, UITheme.BORDER_GLOW, 10, 14, 12)
 	visible = false
 
 	var root_vb := VBoxContainer.new()
+	root_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_vb.add_theme_constant_override("separation", 8)
 	add_child(root_vb)
 
 	# Header Row
 	var hdr := HBoxContainer.new()
+	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var tvb := VBoxContainer.new()
 	tvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tvb.add_theme_constant_override("separation", 1)
 	_title_lbl = UITheme.make_label("EMPIRE MANAGEMENT", 18, UITheme.CYAN)
+	_title_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_subtitle_lbl = UITheme.make_label("", 11, UITheme.TEXT_DIM)
+	_subtitle_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tvb.add_child(_title_lbl)
 	tvb.add_child(_subtitle_lbl)
 	hdr.add_child(tvb)
 
-	var close_btn := Button.new()
-	close_btn.text = "Close [Esc]"
-	UITheme.style_button(close_btn, UITheme.ROSE, false, 12)
-	close_btn.pressed.connect(close_panel)
-	hdr.add_child(close_btn)
+	_close_btn = Button.new()
+	_close_btn.text = "Close [Esc]"
+	_close_btn.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	UITheme.style_button(_close_btn, UITheme.ROSE, false, 12)
+	_close_btn.pressed.connect(close_panel)
+	hdr.add_child(_close_btn)
 	root_vb.add_child(hdr)
 	root_vb.add_child(UITheme.make_divider())
 
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_vb.add_child(_scroll)
 
@@ -62,6 +72,11 @@ func _ready() -> void:
 	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_body.add_theme_constant_override("separation", 10)
 	_scroll.add_child(_body)
+
+	if PlatformManager != null:
+		set_responsive_mode(PlatformManager.is_portrait(), PlatformManager.is_touch_ui_mode())
+		PlatformManager.orientation_changed.connect(func(p: bool, _sz: Vector2): set_responsive_mode(p, PlatformManager.is_touch_ui_mode()))
+		PlatformManager.platform_profile_changed.connect(func(): set_responsive_mode(PlatformManager.is_portrait(), PlatformManager.is_touch_ui_mode()))
 
 	# Connect real-time state updates cleanly
 	GameState.building_constructed.connect(func(_p: String, _b: Dictionary): _refresh_now())
@@ -133,18 +148,38 @@ func _clear_body() -> void:
 		child.queue_free()
 
 
+func set_responsive_mode(portrait: bool, touch_ui: bool) -> void:
+	var changed: bool = (_is_portrait_mode != portrait or _is_touch_mode != touch_ui)
+	_is_portrait_mode = portrait
+	_is_touch_mode = touch_ui
+	custom_minimum_size = Vector2(0, 0) if portrait else Vector2(400, 0)
+	if _close_btn != null:
+		_close_btn.text = "Close" if touch_ui else "Close [Esc]"
+		_close_btn.custom_minimum_size = Vector2(68, 44) if touch_ui else Vector2(0, 0)
+	if _title_lbl != null:
+		_title_lbl.add_theme_font_size_override("font_size", 16 if portrait else 18)
+	if changed and visible and not active_tab.is_empty():
+		_rebuild(true)
+
+
 func _make_card(border_col: Color = UITheme.BORDER_SUBTLE) -> PanelContainer:
 	var pc := PanelContainer.new()
-	UITheme.style_panel(pc, UITheme.BG_CARD, border_col, 8, 12, 10)
+	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_panel(pc, UITheme.BG_CARD, border_col, 8, 10 if _is_portrait_mode else 12, 10)
 	return pc
 
 
 func _add_kv(parent: Node, key: String, val: String, val_col: Color = UITheme.TEXT_MAIN) -> void:
 	var hb := HBoxContainer.new()
+	hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.add_theme_constant_override("separation", 8)
 	var kl := UITheme.make_label(key, 12, UITheme.TEXT_DIM)
 	kl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	hb.add_child(kl)
-	hb.add_child(UITheme.make_label(val, 12, val_col, HORIZONTAL_ALIGNMENT_RIGHT))
+	var vl := UITheme.make_label(val, 12, val_col, HORIZONTAL_ALIGNMENT_RIGHT)
+	vl.size_flags_horizontal = Control.SIZE_SHRINK_END
+	hb.add_child(vl)
 	parent.add_child(hb)
 
 
@@ -190,10 +225,31 @@ func _rebuild(preserve_scroll: bool) -> void:
 			_subtitle_lbl.text = "Save/Load empire, audio, lighting, camera controls, and main menu"
 			_build_settings_tab()
 
+	if _is_touch_mode:
+		UITheme.apply_touch_targets_recursive(_body, 44.0, true)
+	if _is_portrait_mode:
+		_wrap_labels_recursive(_body)
+
 	if preserve_scroll:
 		call_deferred("_restore_scroll", prev_scroll)
 	else:
 		_scroll.scroll_vertical = 0
+
+
+func _wrap_labels_recursive(node: Node) -> void:
+	if node is Label:
+		var lbl: Label = node
+		# Only wrap labels that aren't compact right-aligned KV values or badges
+		var parent: Node = lbl.get_parent()
+		if parent is VBoxContainer:
+			lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	elif node is CheckButton:
+		var chk: CheckButton = node
+		chk.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		chk.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for child in node.get_children():
+		_wrap_labels_recursive(child)
 
 
 func _restore_scroll(y: int) -> void:
@@ -261,8 +317,8 @@ func _build_overview_tab() -> void:
 		var unlocked: bool = bool(dsum["unlocked"])
 		var dcol: Color = dinfo["color"]
 		var card := _make_card(dcol if unlocked else UITheme.BORDER_SUBTLE)
-		var hb := HBoxContainer.new()
-		hb.add_theme_constant_override("separation", 10)
+		var hb: BoxContainer = VBoxContainer.new() if _is_portrait_mode else HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 8 if _is_portrait_mode else 10)
 		card.add_child(hb)
 
 		var lvb := VBoxContainer.new()
@@ -322,7 +378,7 @@ func _build_overview_tab() -> void:
 			var cvb := VBoxContainer.new()
 			cvb.add_theme_constant_override("separation", 4)
 			c_card.add_child(cvb)
-			var chb := HBoxContainer.new()
+			var chb: Container = VBoxContainer.new() if _is_portrait_mode else HBoxContainer.new()
 			var cl := UITheme.make_label(str(c["title"]), 13, UITheme.GOLD)
 			cl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			chb.add_child(cl)
@@ -357,7 +413,7 @@ func _build_overview_tab() -> void:
 		rvb.add_theme_constant_override("separation", 4)
 		r_card.add_child(rvb)
 
-		var top_hb := HBoxContainer.new()
+		var top_hb: Container = VBoxContainer.new() if _is_portrait_mode else HBoxContainer.new()
 		var r_title := UITheme.make_label("%s  (%s)" % [rv["name"], rv["sector"]], 13, UITheme.EMERALD if acq else UITheme.TEXT_MAIN)
 		r_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top_hb.add_child(r_title)
@@ -464,7 +520,9 @@ func _build_construction_tab() -> void:
 		vb.add_theme_constant_override("separation", 4)
 		card.add_child(vb)
 
-		var top := HBoxContainer.new()
+		var top := HFlowContainer.new()
+		top.add_theme_constant_override("h_separation", 6)
+		top.add_theme_constant_override("v_separation", 4)
 		var nl := UITheme.make_label(def.display_name, 14, def.neon_color if unlocked else UITheme.TEXT_DIM)
 		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(nl)
@@ -484,8 +542,9 @@ func _build_construction_tab() -> void:
 		stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		vb.add_child(stats)
 
-		var act_row := HBoxContainer.new()
-		act_row.add_theme_constant_override("separation", 8)
+		var act_row := HFlowContainer.new()
+		act_row.add_theme_constant_override("h_separation", 8)
+		act_row.add_theme_constant_override("v_separation", 6)
 		var built_cnt: int = GameState.count_buildings_of_type(def.id)
 		var at_limit: bool = (def.max_instances > 0 and built_cnt >= def.max_instances)
 		if not stage_ok:
@@ -595,8 +654,9 @@ func _build_businesses_tab() -> void:
 		filter_row.add_child(fbtn)
 	_body.add_child(filter_row)
 
-	var sort_hb := HBoxContainer.new()
-	sort_hb.add_theme_constant_override("separation", 6)
+	var sort_hb := HFlowContainer.new()
+	sort_hb.add_theme_constant_override("h_separation", 6)
+	sort_hb.add_theme_constant_override("v_separation", 6)
 	sort_hb.add_child(UITheme.make_label("Sort by:", 11, UITheme.TEXT_DIM))
 	for sm in [{"id": "profit", "lbl": "Profit"}, {"id": "health", "lbl": "Health (Low First)"}, {"id": "level", "lbl": "Level"}]:
 		var sbtn := Button.new()
@@ -641,7 +701,9 @@ func _build_businesses_tab() -> void:
 		vb.add_theme_constant_override("separation", 4)
 		card.add_child(vb)
 
-		var top := HBoxContainer.new()
+		var top := HFlowContainer.new()
+		top.add_theme_constant_override("h_separation", 6)
+		top.add_theme_constant_override("v_separation", 4)
 		var title := UITheme.make_label("%s  (Lv.%d • %s)" % [def.display_name, lv, str(fin.get("pricing_name", "Standard"))], 13, def.neon_color if is_open else UITheme.TEXT_DIM)
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(title)
@@ -663,8 +725,9 @@ func _build_businesses_tab() -> void:
 		diag_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		vb.add_child(diag_l)
 
-		var btn_row := HBoxContainer.new()
-		btn_row.add_theme_constant_override("separation", 6)
+		var btn_row := HFlowContainer.new()
+		btn_row.add_theme_constant_override("h_separation", 6)
+		btn_row.add_theme_constant_override("v_separation", 6)
 		var focus_btn := Button.new()
 		focus_btn.text = "Inspect"
 		UITheme.style_button(focus_btn, UITheme.CYAN, false, 11)
@@ -735,7 +798,8 @@ func _build_employees_tab() -> void:
 	_body.add_child(sum_card)
 
 	# Recruitment Pool Header
-	var rhb := HBoxContainer.new()
+	var rhb: BoxContainer = VBoxContainer.new() if _is_portrait_mode else HBoxContainer.new()
+	rhb.add_theme_constant_override("separation", 6)
 	var rl := UITheme.make_label("RECRUITMENT MARKETPLACE", 13, UITheme.EMERALD)
 	rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rhb.add_child(rl)
@@ -755,16 +819,19 @@ func _build_employees_tab() -> void:
 	for i in range(GameState.candidates.size()):
 		var c: Dictionary = GameState.candidates[i]
 		var card := _make_card()
-		var hb := HBoxContainer.new()
+		var hb: BoxContainer = VBoxContainer.new() if _is_portrait_mode else HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 6)
 		card.add_child(hb)
 		var lvb := VBoxContainer.new()
 		lvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var c_sectors: Array = EconomyConfig.ROLE_SECTOR_MATCH.get(str(c["role"]), [])
 		var spec_txt: String = "Universal +8%" if c_sectors.has("ALL") else ("Best in: " + "/".join(PackedStringArray(c_sectors)) + " (+12%)")
 		lvb.add_child(UITheme.make_label("%s  •  %s" % [c["name"], c["role"]], 13, UITheme.TEXT_MAIN))
-		lvb.add_child(UITheme.make_label("Skill Lv.%d (%d%% Prod.)  •  %s  •  %s/day" % [
+		var meta_l := UITheme.make_label("Skill Lv.%d (%d%% Prod.)  •  %s  •  %s/day" % [
 			int(c["skill"]), int(round(float(c["productivity"]) * 100.0)), spec_txt, FormatUtils.money(float(c["salary"]))
-		], 11, UITheme.TEXT_DIM))
+		], 11, UITheme.TEXT_DIM)
+		meta_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lvb.add_child(meta_l)
 		hb.add_child(lvb)
 
 		var hire_btn := Button.new()
@@ -828,7 +895,7 @@ func _build_employees_tab() -> void:
 			top.add_child(UITheme.make_label("%s/day" % FormatUtils.money(float(emp["salary"])), 12, UITheme.ROSE))
 			vb.add_child(top)
 
-			var act := HBoxContainer.new()
+			var act: BoxContainer = VBoxContainer.new() if _is_portrait_mode else HBoxContainer.new()
 			act.add_theme_constant_override("separation", 6)
 			var opt := OptionButton.new()
 			opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -846,8 +913,15 @@ func _build_employees_tab() -> void:
 			)
 			act.add_child(opt)
 
+			var sub_btns: HBoxContainer = HBoxContainer.new() if _is_portrait_mode else null
+			if sub_btns != null:
+				sub_btns.add_theme_constant_override("separation", 6)
+				act.add_child(sub_btns)
+
 			var sk: int = int(emp["skill"])
 			var tr_btn := Button.new()
+			if _is_portrait_mode:
+				tr_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			if sk < 5:
 				var tcost: float = float(sk) * 650.0
 				tr_btn.text = "Train (%s)" % FormatUtils.money(tcost)
@@ -858,13 +932,13 @@ func _build_employees_tab() -> void:
 				tr_btn.text = "MAX SKILL"
 				tr_btn.disabled = true
 				UITheme.style_button(tr_btn, UITheme.GOLD, false, 11)
-			act.add_child(tr_btn)
+			(sub_btns if sub_btns != null else act).add_child(tr_btn)
 
 			var fire_btn := Button.new()
 			fire_btn.text = "Fire"
 			UITheme.style_button(fire_btn, UITheme.ROSE, false, 11)
 			fire_btn.pressed.connect(func(): GameState.fire_employee(cap_eid))
-			act.add_child(fire_btn)
+			(sub_btns if sub_btns != null else act).add_child(fire_btn)
 			vb.add_child(act)
 			_body.add_child(card)
 
@@ -929,7 +1003,7 @@ func _build_economy_tab() -> void:
 		FormatUtils.money(GameState.loan_balance * GameState.get_daily_loan_interest_rate())
 	], UITheme.AMBER)
 
-	var borrow_row := HBoxContainer.new()
+	var borrow_row: BoxContainer = VBoxContainer.new() if _is_portrait_mode else HBoxContainer.new()
 	borrow_row.add_theme_constant_override("separation", 6)
 	for amt in [10000.0, 50000.0, 250000.0]:
 		var btn := Button.new()
@@ -942,7 +1016,7 @@ func _build_economy_tab() -> void:
 		borrow_row.add_child(btn)
 	bvb.add_child(borrow_row)
 
-	var repay_row := HBoxContainer.new()
+	var repay_row: BoxContainer = VBoxContainer.new() if _is_portrait_mode else HBoxContainer.new()
 	repay_row.add_theme_constant_override("separation", 6)
 	var r1 := Button.new()
 	r1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1036,7 +1110,9 @@ func _build_research_tab() -> void:
 		vb.add_theme_constant_override("separation", 4)
 		card.add_child(vb)
 
-		var top := HBoxContainer.new()
+		var top := HFlowContainer.new()
+		top.add_theme_constant_override("h_separation", 6)
+		top.add_theme_constant_override("v_separation", 4)
 		var nl := UITheme.make_label(str(item["name"]), 14, UITheme.EMERALD if rstate == "completed" else (UITheme.GOLD if rstate == "in_progress" else UITheme.TEXT_MAIN))
 		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(nl)
@@ -1088,6 +1164,10 @@ func _build_research_tab() -> void:
 						ProgressionManager.start_research(cap_rid)
 				)
 			vb.add_child(btn)
+			if not bool(check["ok"]) and not str(check.get("reason", "")).is_empty():
+				var why_l := UITheme.make_label(str(check["reason"]), 10, UITheme.AMBER)
+				why_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				vb.add_child(why_l)
 		_body.add_child(card)
 
 
@@ -1126,7 +1206,9 @@ func _build_objectives_tab() -> void:
 		vb.add_theme_constant_override("separation", 4)
 		card.add_child(vb)
 
-		var top := HBoxContainer.new()
+		var top := HFlowContainer.new()
+		top.add_theme_constant_override("h_separation", 6)
+		top.add_theme_constant_override("v_separation", 4)
 		var tl := UITheme.make_label(str(obj["title"]), 13, UITheme.GOLD if completed else UITheme.TEXT_MAIN)
 		tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(tl)
@@ -1313,8 +1395,9 @@ func _build_settings_tab() -> void:
 	)
 	pvb.add_child(vfx_chk)
 
-	# Environmental Population & Traffic Density Selector
-	pvb.add_child(UITheme.make_label("Living City Density (Pedestrians, Traffic & Activity)", 12, UITheme.CYAN))
+	# Graphics & Environmental Population Quality Preset Selector
+	var profile_tag: String = "Mobile Profile" if (PlatformManager != null and PlatformManager.is_mobile()) else "Desktop Profile"
+	pvb.add_child(UITheme.make_label("Graphics & Living City Quality (%s)" % profile_tag, 12, UITheme.CYAN))
 	var dens_hb := HBoxContainer.new()
 	dens_hb.add_theme_constant_override("separation", 6)
 	var dens_labels: Array[String] = ["Low", "Medium", "High"]
@@ -1407,16 +1490,23 @@ func _build_settings_tab() -> void:
 	pvb.add_child(cs)
 	_body.add_child(pref_card)
 
-	# Controls Reference Card
+	# Controls Reference Card (Adaptive for Touchscreen & Desktop)
 	var ctrl_card := _make_card()
 	var cvb := VBoxContainer.new()
 	cvb.add_theme_constant_override("separation", 3)
 	ctrl_card.add_child(cvb)
-	cvb.add_child(UITheme.make_label("CONTROLS", 13, UITheme.CYAN))
-	_add_kv(cvb, "Pan Camera", "W A S D / Arrow Keys / Right-Drag")
-	_add_kv(cvb, "Rotate Camera", "Q / E")
+	if _is_touch_mode:
+		cvb.add_child(UITheme.make_label("TOUCHSCREEN CONTROLS", 13, UITheme.CYAN))
+		_add_kv(cvb, "Pan City Camera", "1-Finger Drag")
+		_add_kv(cvb, "Zoom / Orbit", "2-Finger Pinch / Twist")
+		_add_kv(cvb, "Select Plot / Building", "Single Tap")
+		_add_kv(cvb, "Construct Building", "Tap Plot -> Tap Confirm")
+		_add_kv(cvb, "Close Panel / Cancel", "Close or Android Back")
+		cvb.add_child(UITheme.make_divider())
+	cvb.add_child(UITheme.make_label("PC KEYBOARD & MOUSE CONTROLS", 13, UITheme.CYAN))
+	_add_kv(cvb, "Pan Camera", "W A S D / Arrows / Right-Drag")
+	_add_kv(cvb, "Rotate / Reset View", "Q / E  •  R")
 	_add_kv(cvb, "Zoom In / Out", "Mouse Wheel")
-	_add_kv(cvb, "Reset Camera View", "R")
 	_add_kv(cvb, "Pause / Speed 1x-4x", "Space / 1 / 2 / 3")
 	_add_kv(cvb, "Cancel Build / Close", "Right-Click / Esc")
 	_body.add_child(ctrl_card)

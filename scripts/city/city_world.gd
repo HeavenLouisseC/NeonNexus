@@ -6,6 +6,8 @@ extends Node3D
 
 @export var demo_city_mode: bool = false
 
+signal placement_preview_changed(plot_id: String, business_id: String, check: Dictionary)
+
 var camera_rig: CityCamera
 
 var _env_node: WorldEnvironment
@@ -23,9 +25,15 @@ var _lamp_mats: Array[StandardMaterial3D] = []
 var _skyline_glow_mats: Array[StandardMaterial3D] = []
 
 var _hovered_plot_id: String = ""
+var _pending_placement_plot_id: String = ""
 var _ghost_node: Node3D = null
 var _ghost_business_id: String = ""
 var _last_ghost_valid: bool = false
+var _touch_tap_index: int = -1
+var _touch_tap_start_pos: Vector2 = Vector2.ZERO
+var _touch_tap_moved: bool = false
+var _active_touch_indices: Dictionary = {}
+var _last_placement_tx_msec: int = -10000
 var _pulse_time: float = 0.0
 var _env_unit_box: BoxMesh = null
 var _plot_pad_mesh: BoxMesh = null
@@ -106,6 +114,12 @@ func _connect_signals() -> void:
 		if living_sim != null:
 			living_sim.refresh_from_city_state()
 	)
+	if PlatformManager != null:
+		PlatformManager.platform_profile_changed.connect(func():
+			_apply_quality_preset()
+			if living_sim != null:
+				living_sim.refresh_from_city_state()
+		)
 
 
 func _on_state_rebuilt() -> void:
@@ -157,23 +171,43 @@ func _setup_lighting_and_sky() -> void:
 
 func _apply_quality_preset() -> void:
 	var density: int = AudioManager.env_density if AudioManager != null else 1
+	var mobile_profile: bool = PlatformManager != null and PlatformManager.is_mobile()
 	if _sun_light != null:
-		_sun_light.directional_shadow_max_distance = 76.0 if density == 0 else (112.0 if density == 1 else 135.0)
+		if mobile_profile:
+			_sun_light.shadow_enabled = (density >= 1)
+			_sun_light.directional_shadow_max_distance = 0.0 if density == 0 else (72.0 if density == 1 else 104.0)
+		else:
+			_sun_light.shadow_enabled = true
+			_sun_light.directional_shadow_max_distance = 76.0 if density == 0 else (112.0 if density == 1 else 135.0)
 	if _env_node != null and _env_node.environment != null:
 		var env: Environment = _env_node.environment
-		env.glow_enabled = (density >= 1)
-		env.glow_intensity = 0.24 if density == 1 else 0.28
-	var sky_frac: float = 0.60 if density == 0 else (0.85 if density == 1 else 1.0)
+		if mobile_profile:
+			env.glow_enabled = (density >= 2)
+			env.glow_intensity = 0.22
+			env.fog_enabled = (density >= 1)
+		else:
+			env.glow_enabled = (density >= 1)
+			env.glow_intensity = 0.24 if density == 1 else 0.28
+			env.fog_enabled = true
+	var sky_frac: float
+	var detail_dist: float
+	var tag_dist: float
+	if mobile_profile:
+		sky_frac = 0.42 if density == 0 else (0.68 if density == 1 else 0.88)
+		detail_dist = 56.0 if density == 0 else (82.0 if density == 1 else 112.0)
+		tag_dist = 58.0 if density == 0 else (76.0 if density == 1 else 96.0)
+	else:
+		sky_frac = 0.60 if density == 0 else (0.85 if density == 1 else 1.0)
+		detail_dist = 74.0 if density == 0 else (105.0 if density == 1 else 145.0)
+		tag_dist = 74.0 if density == 0 else (92.0 if density == 1 else 120.0)
 	for entry in _skyline_mms:
 		var mm: MultiMesh = entry["mm"] as MultiMesh
 		if mm != null:
 			var max_c: int = int(entry["max_count"])
 			mm.visible_instance_count = clampi(int(round(float(max_c) * sky_frac)), 4, max_c)
-	var detail_dist: float = 74.0 if density == 0 else (105.0 if density == 1 else 145.0)
 	for node in _detail_prop_nodes:
 		if is_instance_valid(node):
 			node.visibility_range_end = detail_dist
-	var tag_dist: float = 74.0 if density == 0 else (92.0 if density == 1 else 120.0)
 	for pid in _plot_visuals:
 		var lbl: Label3D = _plot_visuals[pid].get("label", null) as Label3D
 		if is_instance_valid(lbl):
@@ -1011,6 +1045,7 @@ func _refresh_plot_visual(pid: String) -> void:
 
 	var is_selected: bool = (GameState.selected_plot_id == pid)
 	var is_hovered: bool = (_hovered_plot_id == pid)
+	var is_pending: bool = (_pending_placement_plot_id == pid)
 	var is_unlocked: bool = GameState.is_district_unlocked(did)
 	var is_owned: bool = bool(p["owned"])
 	var is_occupied: bool = GameState.buildings.has(pid)
@@ -1018,23 +1053,23 @@ func _refresh_plot_visual(pid: String) -> void:
 	if is_occupied:
 		pad.material_override = _cached_env_mat(Color(0.11, 0.14, 0.20), 0.72, 0.08)
 		lbl.visible = false
-		if is_selected or is_hovered:
+		if is_selected or is_hovered or is_pending:
 			frame.visible = true
-			var hl: Color = Color(1.0, 0.92, 0.35) if is_selected else Color(0.4, 0.95, 1.0)
-			frame.material_override = _cached_env_mat(hl, 0.25, 0.05, hl, 2.6 if is_selected else 1.8)
+			var hl: Color = Color(1.0, 0.30, 0.38) if is_pending else (Color(1.0, 0.92, 0.35) if is_selected else Color(0.4, 0.95, 1.0))
+			frame.material_override = _cached_env_mat(hl, 0.25, 0.05, hl, 2.8 if (is_selected or is_pending) else 1.8)
 		else:
 			frame.visible = false
 	elif is_owned:
 		# Owned empty plot: bright inviting emerald-cyan ready to build!
 		pad.material_override = _cached_env_mat(
 			Color(0.08, 0.28, 0.26), 0.72, 0.08,
-			Color(0.08, 0.75, 0.56), 0.55 if (is_selected or is_hovered) else 0.22
+			Color(0.08, 0.75, 0.56), 0.65 if (is_selected or is_hovered or is_pending) else 0.22
 		)
 		frame.visible = true
-		var ecol: Color = Color(1.0, 0.92, 0.35) if is_selected else Color(0.15, 0.98, 0.65)
-		frame.material_override = _cached_env_mat(ecol, 0.25, 0.05, ecol, 2.6 if (is_selected or is_hovered) else 1.7)
+		var ecol: Color = Color(0.22, 1.0, 0.58) if is_pending else (Color(1.0, 0.92, 0.35) if is_selected else Color(0.15, 0.98, 0.65))
+		frame.material_override = _cached_env_mat(ecol, 0.25, 0.05, ecol, 3.0 if is_pending else (2.6 if (is_selected or is_hovered) else 1.7))
 		lbl.visible = true
-		lbl.text = "BUILD HERE"
+		lbl.text = "CONFIRM" if is_pending else "BUILD HERE"
 		lbl.modulate = Color(0.32, 1.0, 0.72)
 	elif is_unlocked:
 		# Available plot to buy in unlocked district
@@ -1119,21 +1154,77 @@ func _on_economy_updated(snapshot: Dictionary) -> void:
 func _on_placement_mode_changed(business_id: String) -> void:
 	_clear_ghost()
 	if business_id.is_empty():
+		placement_preview_changed.emit("", "", {})
 		return
 	var def: BusinessDefinition = BusinessCatalog.get_definition(business_id)
 	if def == null:
+		placement_preview_changed.emit("", "", {})
 		return
 	_ghost_business_id = business_id
 	_ghost_node = BuildingMeshBuilder.build_preview_ghost(def)
 	_ghost_node.visible = false
 	_ghost_root.add_child(_ghost_node)
 
+	# On touch/portrait mode (or if an eligible empty plot is already selected), immediately snap preview
+	if not GameState.selected_plot_id.is_empty():
+		var sel_check: Dictionary = GameState.can_construct_on_plot(GameState.selected_plot_id, business_id)
+		if bool(sel_check.get("ok", false)):
+			preview_placement_plot(GameState.selected_plot_id)
+			return
+	placement_preview_changed.emit("", business_id, {})
+
 
 func _clear_ghost() -> void:
+	var prev_pending: String = _pending_placement_plot_id
+	_pending_placement_plot_id = ""
+	if not prev_pending.is_empty():
+		_refresh_plot_visual(prev_pending)
 	if _ghost_node != null and is_instance_valid(_ghost_node):
 		_ghost_node.queue_free()
 	_ghost_node = null
 	_ghost_business_id = ""
+	_last_ghost_valid = false
+
+
+func get_pending_placement_plot() -> String:
+	return _pending_placement_plot_id
+
+
+func preview_placement_plot(plot_id: String) -> Dictionary:
+	if _ghost_business_id.is_empty() or plot_id.is_empty() or not GameState.plots.has(plot_id):
+		return {"ok": false, "reason": "Select an owned plot."}
+	var prev_pending: String = _pending_placement_plot_id
+	_pending_placement_plot_id = plot_id
+	if not prev_pending.is_empty() and prev_pending != plot_id:
+		_refresh_plot_visual(prev_pending)
+	_refresh_plot_visual(plot_id)
+	_update_ghost_on_plot(plot_id)
+	var check: Dictionary = GameState.can_construct_on_plot(plot_id, _ghost_business_id)
+	placement_preview_changed.emit(plot_id, _ghost_business_id, check)
+	return check
+
+
+func confirm_pending_placement() -> bool:
+	if _pending_placement_plot_id.is_empty() or GameState.placement_business_id.is_empty():
+		return false
+	var now_ms: int = Time.get_ticks_msec()
+	if now_ms - _last_placement_tx_msec < 250:
+		return false
+	var target_pid: String = _pending_placement_plot_id
+	var biz_id: String = GameState.placement_business_id
+	if GameState.construct_building(target_pid, biz_id):
+		_last_placement_tx_msec = now_ms
+		GameState.set_placement_mode("")
+		GameState.select_plot(target_pid)
+		return true
+	AudioManager.play("error")
+	return false
+
+
+func cancel_placement() -> void:
+	if not GameState.placement_business_id.is_empty():
+		GameState.set_placement_mode("")
+		AudioManager.play("click")
 
 
 func _update_ghost_on_plot(plot_id: String) -> void:
@@ -1146,9 +1237,30 @@ func _update_ghost_on_plot(plot_id: String) -> void:
 	_ghost_node.position = GameState.plots[plot_id]["position"]
 	var check: Dictionary = GameState.can_construct_on_plot(plot_id, _ghost_business_id)
 	var valid: bool = bool(check["ok"])
-	if valid != _last_ghost_valid:
-		_last_ghost_valid = valid
-		BuildingMeshBuilder.tint_ghost(_ghost_node, valid)
+	_last_ghost_valid = valid
+	BuildingMeshBuilder.tint_ghost(_ghost_node, valid)
+
+
+func handle_world_tap(screen_pos: Vector2, override_plot_id: String = "") -> String:
+	var pid: String = override_plot_id if not override_plot_id.is_empty() else _raycast_plot(screen_pos)
+	if not GameState.placement_business_id.is_empty():
+		if pid.is_empty():
+			return ""
+		if pid == _pending_placement_plot_id:
+			var check: Dictionary = GameState.can_construct_on_plot(pid, GameState.placement_business_id)
+			if bool(check.get("ok", false)):
+				confirm_pending_placement()
+			else:
+				AudioManager.play("error")
+		else:
+			AudioManager.play("click")
+			preview_placement_plot(pid)
+		return pid
+
+	if not pid.is_empty():
+		AudioManager.play("click")
+	GameState.select_plot(pid)
+	return pid
 
 
 # --- 3D Picking & Input ---
@@ -1183,6 +1295,42 @@ func _unhandled_input(event: InputEvent) -> void:
 			GameState.select_plot("")
 		return
 
+	if event is InputEventScreenTouch:
+		var st: InputEventScreenTouch = event
+		if st.pressed:
+			_active_touch_indices[st.index] = st.position
+			if _active_touch_indices.size() == 1:
+				_touch_tap_index = st.index
+				_touch_tap_start_pos = st.position
+				_touch_tap_moved = false
+			else:
+				# Multi-touch pinch/twist invalidates tap
+				_touch_tap_moved = true
+		else:
+			_active_touch_indices.erase(st.index)
+			var is_valid_tap: bool = (
+				st.index == _touch_tap_index
+				and not _touch_tap_moved
+				and _active_touch_indices.is_empty()
+				and st.position.distance_to(_touch_tap_start_pos) <= 14.0
+				and (camera_rig == null or not camera_rig.was_recent_gesture(160))
+			)
+			if st.index == _touch_tap_index:
+				_touch_tap_index = -1
+			if is_valid_tap:
+				handle_world_tap(st.position)
+		return
+
+	if event is InputEventScreenDrag:
+		var sd: InputEventScreenDrag = event
+		if sd.index == _touch_tap_index and sd.position.distance_to(_touch_tap_start_pos) > 14.0:
+			_touch_tap_moved = true
+		return
+
+	# Ignore touch-emulated mouse events so mobile taps never double-fire PC click/hover logic
+	if event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+
 	if event is InputEventMouseMotion:
 		var over_ui: bool = get_viewport().gui_get_hovered_control() != null
 		if over_ui:
@@ -1190,7 +1338,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				var prev: String = _hovered_plot_id
 				_hovered_plot_id = ""
 				_refresh_plot_visual(prev)
-			if _ghost_node != null:
+			if _ghost_node != null and _pending_placement_plot_id.is_empty():
 				_ghost_node.visible = false
 			return
 		var pid: String = _raycast_plot((event as InputEventMouseMotion).position)
@@ -1201,7 +1349,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_refresh_plot_visual(prev)
 			if not pid.is_empty():
 				_refresh_plot_visual(pid)
-		_update_ghost_on_plot(pid)
+		if not pid.is_empty() or _pending_placement_plot_id.is_empty():
+			_update_ghost_on_plot(pid)
 
 	elif event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
@@ -1211,15 +1360,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		if over_ui:
 			return
 		if mb.button_index == MOUSE_BUTTON_RIGHT and not GameState.placement_business_id.is_empty():
-			GameState.set_placement_mode("")
-			AudioManager.play("click")
+			cancel_placement()
 			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			var pid: String = _raycast_plot(mb.position)
 			if not GameState.placement_business_id.is_empty():
 				if not pid.is_empty():
+					var now_ms: int = Time.get_ticks_msec()
+					if now_ms - _last_placement_tx_msec < 200:
+						return
 					var biz_id: String = GameState.placement_business_id
 					if GameState.construct_building(pid, biz_id):
+						_last_placement_tx_msec = now_ms
 						GameState.set_placement_mode("")
 						GameState.select_plot(pid)
 				else:

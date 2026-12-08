@@ -41,11 +41,15 @@ func _on_game_loaded() -> void:
 func _process(delta: float) -> void:
 	if not GameState.session_active:
 		return
+	if PlatformManager != null and PlatformManager.is_app_paused():
+		return
 	var speed_mult: float = GameState.get_speed_multiplier()
 	if speed_mult <= 0.0:
 		return
 
-	var hours_delta: float = (delta / GameState.DAY_LENGTH_SECONDS) * 24.0 * speed_mult
+	# Clamp frame delta so resuming from Android background/pause never creates duplicate ticks or unearned offline cash
+	var safe_delta: float = minf(delta, 0.15)
+	var hours_delta: float = (safe_delta / GameState.DAY_LENGTH_SECONDS) * 24.0 * speed_mult
 	GameState.hour += hours_delta
 
 	var current_whole_hour: int = int(floor(GameState.hour))

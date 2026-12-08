@@ -42,6 +42,12 @@ static func run_all() -> Dictionary:
 		_test_phase15_multicriteria_stage_and_objectives,
 		_test_phase15_save_v2_and_v1_migration_integrity,
 		_test_phase15_long_run_economy_bounds_30_days,
+		_test_phase15_platform_manager_capabilities,
+		_test_phase15_touch_camera_pan_pinch_and_bounds,
+		_test_phase15_touch_selection_and_placement_confirm,
+		_test_phase15_android_lifecycle_pause_resume_and_tick_guard,
+		_test_phase15_atomic_save_cross_platform_parity,
+		_test_phase15_mobile_presets_and_economy_parity,
 	]
 
 	for fn in tests:
@@ -1384,4 +1390,351 @@ static func _test_phase15_long_run_economy_bounds_30_days() -> Dictionary:
 		"name": "Phase 15 30-Day (720h) Long-Run Economy Determinism & Bounds",
 		"ok": all_finite and bounds_ok and det_ok,
 		"detail": "day31_cash=%.0f det=%s finite=%s bounds=%s" % [results_cash[0], str(det_ok), str(all_finite), str(bounds_ok)],
+	}
+
+
+static func _test_phase15_platform_manager_capabilities() -> Dictionary:
+	PlatformManager.clear_test_overrides()
+	PlatformManager.set_test_override(PlatformManager.PlatformOverride.DESKTOP_WINDOWS, 0)
+	var desk_ok: bool = (
+		PlatformManager.is_windows()
+		and not PlatformManager.is_android()
+		and not PlatformManager.is_mobile()
+		and not PlatformManager.has_touchscreen()
+		and is_equal_approx(PlatformManager.get_min_touch_target(), 32.0)
+	)
+
+	PlatformManager.set_test_override(PlatformManager.PlatformOverride.MOBILE_ANDROID, 1)
+	PlatformManager.simulated_safe_insets = {"left": 12.0, "top": 28.0, "right": 12.0, "bottom": 20.0}
+	var ins: Dictionary = PlatformManager.get_safe_insets()
+	var mob_ok: bool = (
+		PlatformManager.is_android()
+		and PlatformManager.is_mobile()
+		and PlatformManager.has_touchscreen()
+		and PlatformManager.is_touch_ui_mode()
+		and is_equal_approx(PlatformManager.get_min_touch_target(), 46.0)
+		and is_equal_approx(float(ins.get("top", 0.0)), 28.0)
+	)
+	var diag: Dictionary = PlatformManager.get_diagnostics()
+	PlatformManager.clear_test_overrides()
+
+	var ok: bool = desk_ok and mob_ok and str(diag.get("profile", "")) == "android"
+	return {
+		"name": "Consolidated Phase 15 PlatformManager Capabilities & Safe Insets",
+		"ok": ok,
+		"detail": "desk=%s mob=%s profile=%s min_touch=%.0f" % [str(desk_ok), str(mob_ok), str(diag.get("profile", "")), float(diag.get("min_touch_target", 0.0))],
+	}
+
+
+static func _test_phase15_touch_camera_pan_pinch_and_bounds() -> Dictionary:
+	var cam := CityCamera.new()
+	cam._ready()
+	var start_pos: Vector3 = cam.get_target_pos()
+	var start_zoom: float = cam.get_target_zoom()
+
+	# 1. Small finger jitter (< 12px deadzone) must NOT trigger pan gesture
+	var t0_down := InputEventScreenTouch.new()
+	t0_down.index = 0
+	t0_down.pressed = true
+	t0_down.position = Vector2(300.0, 400.0)
+	cam.handle_touch_event(t0_down)
+
+	var jitter := InputEventScreenDrag.new()
+	jitter.index = 0
+	jitter.position = Vector2(304.0, 403.0)
+	jitter.relative = Vector2(4.0, 3.0)
+	cam.handle_touch_event(jitter)
+	var deadzone_ok: bool = (not cam.is_touch_gesture_active() and cam.get_target_pos().is_equal_approx(start_pos))
+
+	# 2. Deliberate 1-finger drag (> 12px) pans camera cleanly
+	var pan_drag := InputEventScreenDrag.new()
+	pan_drag.index = 0
+	pan_drag.position = Vector2(420.0, 460.0)
+	pan_drag.relative = Vector2(116.0, 57.0)
+	cam.handle_touch_event(pan_drag)
+	var pan_pos: Vector3 = cam.get_target_pos()
+	var pan_moved: bool = (cam.is_touch_gesture_active() and pan_pos.distance_to(start_pos) > 1.0)
+
+	# 3. Massive pan clamps strictly within city bounds
+	var big_drag := InputEventScreenDrag.new()
+	big_drag.index = 0
+	big_drag.position = Vector2(5000.0, 5000.0)
+	big_drag.relative = Vector2(5000.0, 5000.0)
+	cam.handle_touch_event(big_drag)
+	var clamped_ok: bool = (absf(cam.get_target_pos().x) <= cam.bounds_x + 0.01 and absf(cam.get_target_pos().z) <= cam.bounds_z + 0.01)
+
+	# 4. Second finger enters pinch -> spread zooms IN, pinch zooms OUT, strictly bounded
+	var t1_down := InputEventScreenTouch.new()
+	t1_down.index = 1
+	t1_down.pressed = true
+	t1_down.position = Vector2(5100.0, 5000.0)
+	cam.handle_touch_event(t1_down)
+
+	var spread := InputEventScreenDrag.new()
+	spread.index = 1
+	spread.position = Vector2(5280.0, 5000.0)
+	spread.relative = Vector2(180.0, 0.0)
+	cam.handle_touch_event(spread)
+	var zoom_in_val: float = cam.get_target_zoom()
+
+	var pinch := InputEventScreenDrag.new()
+	pinch.index = 1
+	pinch.position = Vector2(5020.0, 5000.0)
+	pinch.relative = Vector2(-260.0, 0.0)
+	cam.handle_touch_event(pinch)
+	var zoom_out_val: float = cam.get_target_zoom()
+
+	# Lift both fingers -> recent gesture guard stays active briefly to prevent false world tap
+	var t1_up := InputEventScreenTouch.new()
+	t1_up.index = 1
+	t1_up.pressed = false
+	cam.handle_touch_event(t1_up)
+	var t0_up := InputEventScreenTouch.new()
+	t0_up.index = 0
+	t0_up.pressed = false
+	cam.handle_touch_event(t0_up)
+	var guard_ok: bool = (not cam.is_touch_gesture_active() and cam.was_recent_gesture(500))
+
+	var zoom_ok: bool = (
+		zoom_in_val < start_zoom
+		and zoom_out_val > zoom_in_val
+		and zoom_in_val >= cam.min_zoom - 0.01
+		and zoom_out_val <= cam.max_zoom + 0.01
+	)
+	cam.free()
+
+	var ok: bool = deadzone_ok and pan_moved and clamped_ok and zoom_ok and guard_ok
+	return {
+		"name": "Consolidated Phase 15 Touch Camera Pan, Pinch Zoom & Gesture Guard",
+		"ok": ok,
+		"detail": "deadzone=%s pan=%s clamp=%s zoom=%.1f->%.1f->%.1f guard=%s" % [
+			str(deadzone_ok), str(pan_moved), str(clamped_ok), start_zoom, zoom_in_val, zoom_out_val, str(guard_ok)
+		],
+	}
+
+
+static func _test_phase15_touch_selection_and_placement_confirm() -> Dictionary:
+	GameState.new_game(true)
+	var cw := CityWorld.new()
+	cw._setup_lighting_and_sky()
+	cw._plots_root = Node3D.new()
+	cw.add_child(cw._plots_root)
+	cw._buildings_root = Node3D.new()
+	cw.add_child(cw._buildings_root)
+	cw._fx_root = Node3D.new()
+	cw.add_child(cw._fx_root)
+	cw._ghost_root = Node3D.new()
+	cw.add_child(cw._ghost_root)
+	cw._create_interactive_plots()
+	cw._connect_signals()
+
+	# 1. Tap selects plot; tap empty space deselects
+	cw.handle_world_tap(Vector2.ZERO, "neon_quarter_0_0")
+	var sel_ok: bool = (GameState.selected_plot_id == "neon_quarter_0_0")
+	cw.handle_world_tap(Vector2.ZERO, "")
+	var desel_ok: bool = GameState.selected_plot_id.is_empty()
+
+	# 2. Enter placement mode -> tapping owned plot previews ghost WITHOUT spending cash yet
+	var cash_before: float = GameState.cash
+	GameState.set_placement_mode("coffee_shop")
+	cw.handle_world_tap(Vector2.ZERO, "neon_quarter_0_0")
+	var preview_ok: bool = (
+		cw.get_pending_placement_plot() == "neon_quarter_0_0"
+		and not GameState.buildings.has("neon_quarter_0_0")
+		and is_equal_approx(GameState.cash, cash_before)
+	)
+
+	# 3. Tap unowned plot -> switches preview to invalid plot without spending cash
+	cw.handle_world_tap(Vector2.ZERO, "neon_quarter_1_0")
+	var invalid_confirm: bool = cw.confirm_pending_placement()
+	var invalid_guard_ok: bool = (not invalid_confirm and is_equal_approx(GameState.cash, cash_before))
+
+	# 4. Preview valid owned plot again and confirm -> builds once and clears placement mode
+	cw.handle_world_tap(Vector2.ZERO, "neon_quarter_0_0")
+	var confirmed: bool = cw.confirm_pending_placement()
+	var built_ok: bool = (
+		confirmed
+		and GameState.buildings.has("neon_quarter_0_0")
+		and GameState.placement_business_id.is_empty()
+		and GameState.cash < cash_before
+	)
+
+	# 5. Immediate duplicate confirm within anti-double-tap window must be rejected
+	var dup_confirm: bool = cw.confirm_pending_placement()
+
+	cw.free()
+	var ok: bool = sel_ok and desel_ok and preview_ok and invalid_guard_ok and built_ok and (not dup_confirm)
+	return {
+		"name": "Consolidated Phase 15 Touch Selection, Placement Preview & Confirm Guard",
+		"ok": ok,
+		"detail": "sel=%s desel=%s preview=%s invalid_blocked=%s built=%s dup_blocked=%s" % [
+			str(sel_ok), str(desel_ok), str(preview_ok), str(invalid_guard_ok), str(built_ok), str(not dup_confirm)
+		],
+	}
+
+
+static func _test_phase15_android_lifecycle_pause_resume_and_tick_guard() -> Dictionary:
+	GameState.new_game(true)
+	GameState.session_active = true
+	GameState.construct_building("neon_quarter_0_0", "coffee_shop")
+	GameState.quick_hire_for_plot("neon_quarter_0_0")
+	GameState.set_sim_speed(2)
+	var pre_cash: float = GameState.cash
+	var pre_hour: float = GameState.hour
+
+	# Simulate Android pause lifecycle -> EconomyManager must NOT tick while paused
+	PlatformManager.simulate_lifecycle_pause()
+	var paused_state: bool = PlatformManager.is_app_paused()
+	EconomyManager._process(600.0)
+	var no_bg_tick: bool = (is_equal_approx(GameState.hour, pre_hour) and is_equal_approx(GameState.cash, pre_cash))
+
+	# Atomic lifecycle backup writes clean autosave
+	var backup_ok: bool = SaveManager.save_lifecycle_backup() and SaveManager.has_autosave()
+
+	# Simulate Android resume + huge OS wakeup delta spike -> delta clamp prevents unearned offline days
+	PlatformManager.simulate_lifecycle_resume()
+	var resumed_state: bool = not PlatformManager.is_app_paused()
+	var day_before_spike: int = GameState.day
+	var hour_before_spike: float = GameState.hour
+	EconomyManager._process(60.0)
+	var hour_delta_after_spike: float = GameState.hour - hour_before_spike
+	var spike_clamped: bool = (GameState.day == day_before_spike and hour_delta_after_spike >= 0.0 and hour_delta_after_spike < 0.5)
+
+	var ok: bool = paused_state and no_bg_tick and backup_ok and resumed_state and spike_clamped
+	return {
+		"name": "Consolidated Phase 15 Android Lifecycle Pause/Resume & Tick Clamp",
+		"ok": ok,
+		"detail": "paused=%s no_bg_tick=%s backup=%s resumed=%s spike_dh=%.3f" % [
+			str(paused_state), str(no_bg_tick), str(backup_ok), str(resumed_state), hour_delta_after_spike
+		],
+	}
+
+
+static func _test_phase15_atomic_save_cross_platform_parity() -> Dictionary:
+	var p_cross: String = "user://saves/qa_p15_cross_platform.json"
+	var p_tmp: String = p_cross + ".tmp"
+
+	# Save under Desktop Windows profile
+	PlatformManager.set_test_override(PlatformManager.PlatformOverride.DESKTOP_WINDOWS, 0)
+	GameState.new_game(true)
+	GameState.construct_building("neon_quarter_0_0", "coffee_shop")
+	GameState.set_building_pricing("neon_quarter_0_0", 2)
+	GameState.quick_hire_for_plot("neon_quarter_0_0")
+	EconomyManager.debug_simulate_hours(12)
+	var expected_cash: float = GameState.cash
+	var expected_day: int = GameState.day
+	var saved_ok: bool = SaveManager.save_game(p_cross, true)
+	var no_leftover_tmp: bool = not FileAccess.file_exists(p_tmp)
+
+	# Simulate interrupted temp file left over before load -> target save remains valid!
+	var f_tmp := FileAccess.open(p_tmp, FileAccess.WRITE)
+	f_tmp.store_string("{TRUNCATED_WRITE")
+	f_tmp.close()
+
+	# Load same v2 save under Android Mobile profile
+	PlatformManager.set_test_override(PlatformManager.PlatformOverride.MOBILE_ANDROID, 1)
+	GameState.new_game(true)
+	var loaded_android_ok: bool = SaveManager.load_game(p_cross)
+	var parity_ok: bool = (
+		loaded_android_ok
+		and is_equal_approx(GameState.cash, expected_cash)
+		and GameState.day == expected_day
+		and GameState.buildings.has("neon_quarter_0_0")
+		and int(GameState.buildings["neon_quarter_0_0"]["pricing_tier"]) == 2
+	)
+
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(p_cross))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(p_tmp))
+	PlatformManager.clear_test_overrides()
+
+	var ok: bool = saved_ok and no_leftover_tmp and parity_ok
+	return {
+		"name": "Consolidated Phase 15 Atomic Save v2 Cross-Platform Parity",
+		"ok": ok,
+		"detail": "atomic_saved=%s no_tmp=%s pc_to_android_parity=%s" % [str(saved_ok), str(no_leftover_tmp), str(parity_ok)],
+	}
+
+
+static func _test_phase15_mobile_presets_and_economy_parity() -> Dictionary:
+	var orig_dens: int = AudioManager.env_density
+	GameState.new_game(true)
+
+	var cw := CityWorld.new()
+	cw._setup_lighting_and_sky()
+	cw._build_city_environment()
+	cw.living_sim = LivingCitySim.new()
+	cw.add_child(cw.living_sim)
+	cw.living_sim.setup(false)
+
+	# Measure Desktop Medium vs Mobile Low / Medium / High
+	PlatformManager.set_test_override(PlatformManager.PlatformOverride.DESKTOP_WINDOWS, 0)
+	AudioManager.env_density = 1
+	cw._apply_quality_preset()
+	cw.living_sim.refresh_from_city_state()
+	var desk_med_shadow: float = cw._sun_light.directional_shadow_max_distance
+	var desk_med_peds: int = int(cw.living_sim.get_active_stats()["pedestrians"])
+
+	PlatformManager.set_test_override(PlatformManager.PlatformOverride.MOBILE_ANDROID, 1)
+	AudioManager.env_density = 0
+	cw._apply_quality_preset()
+	cw.living_sim.refresh_from_city_state()
+	var mob_low_shadow_en: bool = cw._sun_light.shadow_enabled
+	var mob_low_glow: bool = cw._env_node.environment.glow_enabled
+	var mob_low_peds: int = int(cw.living_sim.get_active_stats()["pedestrians"])
+
+	AudioManager.env_density = 1
+	cw._apply_quality_preset()
+	cw.living_sim.refresh_from_city_state()
+	var mob_med_shadow: float = cw._sun_light.directional_shadow_max_distance
+	var mob_med_glow: bool = cw._env_node.environment.glow_enabled
+	var mob_med_peds: int = int(cw.living_sim.get_active_stats()["pedestrians"])
+
+	AudioManager.env_density = 2
+	cw._apply_quality_preset()
+	cw.living_sim.refresh_from_city_state()
+	var mob_high_shadow: float = cw._sun_light.directional_shadow_max_distance
+	var mob_high_glow: bool = cw._env_node.environment.glow_enabled
+
+	cw.free()
+
+	# Economy determinism parity: Desktop High vs Mobile Low must produce bit-for-bit identical results!
+	var econ_runs: Array[Dictionary] = []
+	for cfg in [
+		{"mode": PlatformManager.PlatformOverride.DESKTOP_WINDOWS, "dens": 2},
+		{"mode": PlatformManager.PlatformOverride.MOBILE_ANDROID, "dens": 0},
+	]:
+		seed(2026152)
+		PlatformManager.set_test_override(int(cfg["mode"]), -1)
+		AudioManager.env_density = int(cfg["dens"])
+		GameState.new_game(true)
+		GameState.construct_building("neon_quarter_0_0", "coffee_shop")
+		GameState.quick_hire_for_plot("neon_quarter_0_0")
+		GameState.quick_hire_for_plot("neon_quarter_0_0")
+		EconomyManager.debug_simulate_hours(24)
+		var snap: Dictionary = EconomyManager.recalculate_snapshot()
+		econ_runs.append({"cash": GameState.cash, "rev": float(snap["revenue"])})
+
+	PlatformManager.clear_test_overrides()
+	AudioManager.env_density = orig_dens
+
+	var preset_ok: bool = (
+		not mob_low_shadow_en
+		and not mob_low_glow
+		and not mob_med_glow
+		and mob_high_glow
+		and mob_med_shadow < desk_med_shadow
+		and mob_med_shadow < mob_high_shadow
+		and mob_low_peds < mob_med_peds
+		and mob_med_peds < desk_med_peds
+	)
+	var econ_ok: bool = (
+		is_equal_approx(float(econ_runs[0]["cash"]), float(econ_runs[1]["cash"]))
+		and is_equal_approx(float(econ_runs[0]["rev"]), float(econ_runs[1]["rev"]))
+	)
+	return {
+		"name": "Consolidated Phase 15 Mobile Graphics Presets & Economy Determinism",
+		"ok": preset_ok and econ_ok,
+		"detail": "mob_shadow=off/%.0f/%.0f desk_med=%.0f peds=%d/%d/%d econ_parity=%s" % [
+			mob_med_shadow, mob_high_shadow, desk_med_shadow, mob_low_peds, mob_med_peds, desk_med_peds, str(econ_ok)
+		],
 	}

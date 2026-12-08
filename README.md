@@ -1,6 +1,6 @@
 # NEON NEXUS: BILLIONAIRE CITY
 
-A stylized low-poly 3D isometric business empire and city-building tycoon built in **Godot 4.7** using GDScript and the **Godot MCP Toolkit by NPGameDev**.
+A stylized low-poly 3D isometric business empire and city-building tycoon built in **Godot 4.7** using GDScript and the **Godot MCP Toolkit by NPGameDev**, supporting **Windows PC** and **Android smartphones** in both **Portrait and Landscape** orientations with one unified simulation and shared atomic Save v2 architecture.
 
 Start as a small entrepreneur with `$18,000` and a single downtown parcel in **Neon Quarter**, then expand across 4 specialized city districts into a multi-sector corporate superpower.
 
@@ -46,14 +46,18 @@ Start as a small entrepreneur with `$18,000` and a single downtown parcel in **N
 - **Multi-Criteria 6-Stage Progression & 18 Objectives**: Stages require valuation, business count, profitability, sector diversity, district expansion, research, and acquisitions, paired with **18 Claimable Objectives**, **12 Achievements**, and a persistent **Empire Milestone History**.
 - **Active 4-Rival Market Competition**: Dynamic Market Events, Special Business Contracts, and **4 Profiled AI Rival Corporations** (`Apex Retail Group`, `Vanguard Logistics`, `Nova Horizon Tech`, `Helios Capital Corp`) exerting bounded sector demand pressure, displaying live Player Market Share bars, and offering hostile buyouts for permanent sector boosts.
 
-### Persistence & Settings
-- **Versioned JSON Save/Load (`v2` with non-destructive `v1` Migration)** (`user://saves/empire_save.json` + automatic backup every 5 game days to `user://saves/autosave.json`) with pre-mutation schema validation and corruption protection.
-- Persistent user settings (`user://settings.cfg`) for audio volume, day/night cycle, autosave, density preset, and camera sensitivity.
+### Persistence, Cross-Platform & Settings
+- **Unified Cross-Platform Architecture (`PlatformManager`)**: Single gameplay simulation, economy, and progression engine serving Windows PC and Android smartphones with centralized OS, touchscreen, orientation, safe-area inset, and Android lifecycle (`pause`/`resume`/`back`) handling.
+- **Responsive Portrait & Landscape UI**: Desktop & Phone Landscape executive side-by-side workspace plus a deliberately redesigned Portrait mobile interface (compact 2-row Top HUD, swipeable bottom navigation bar, full-width bottom-sheet Inspector, stacked full-width management sheets, and `>= 44–46 px` touch targets).
+- **Platform-Aware Mobile & Desktop Graphics Presets**: Independent **Low / Medium / High** presets for Desktop and Mobile (tighter mobile shadow/cull/skyline/crowd budgets and 30 Hz mobile pedestrian updates) with bit-for-bit identical economy determinism.
+- **Atomic Versioned JSON Save/Load (`v2` with non-destructive `v1` Migration)**: Shared save format under `user://saves/` (`empire_save.json` + automatic backup & Android pause lifecycle backup to `autosave.json`) using atomic temp-file writes (`.tmp` verification + rename), pre-mutation schema validation, and corruption protection.
+- Persistent user settings (`user://settings.cfg`) for audio volume, day/night cycle, autosave, graphics/density preset, and camera sensitivity.
 
 ---
 
 ## Controls
 
+### Windows PC (Keyboard & Mouse)
 | Action | Input |
 | :--- | :--- |
 | Pan Camera | `W` `A` `S` `D`, Arrow Keys, or Middle/Right-Mouse Drag |
@@ -65,6 +69,16 @@ Start as a small entrepreneur with `$18,000` and a single downtown parcel in **N
 | Cancel Placement / Close Drawer | Right-Click or `Esc` |
 | Pause / Resume Simulation | `Space` |
 | Simulation Speed `1x` / `2x` / `4x` | `1` / `2` / `3` |
+
+### Android / Touchscreen
+| Action | Gesture / Control |
+| :--- | :--- |
+| Pan Camera | 1-Finger Drag (`12 px` tap deadzone) |
+| Zoom In / Out & Orbit | 2-Finger Pinch / Spread & Gentle 2-Finger Twist (plus `Rot L / Rot R / Reset` touch pills) |
+| Select Plot / Building | Single Tap (tap empty space to deselect) |
+| Construct Building | Select in Build Drawer -> Tap Plot to Preview -> Tap **Confirm Build** (or tap previewed plot again) |
+| Close Panel / Cancel Placement | Close button or Android Back gesture/button |
+| Speed Cycle (Portrait) | Single-thumb Speed Cycle button (`||` / `1x` / `2x` / `4x`) |
 
 ---
 
@@ -82,22 +96,23 @@ res://
     main/game_main.tscn
     menus/main_menu.tscn
   scripts/
-    core/             # AssetRegistry, GameState, BusinessCatalog, AudioManager, ProceduralAudio, FormatUtils, GameMain
+    core/             # PlatformManager, AssetRegistry, GameState, BusinessCatalog, AudioManager, ProceduralAudio, FormatUtils, GameMain
     economy/          # EconomyConfig, EconomyManager (simulation clock, P&L, supply chain)
     progression/      # ProgressionManager (research, stages, objectives, events, rivals)
-    saving/           # SaveManager (versioned JSON save/load + autosave)
+    saving/           # SaveManager (atomic versioned JSON v2 save/load + v1 migration + autosave)
     buildings/        # BusinessDefinition, BuildingMeshBuilder (GLB + procedural fallback), BuildingInstance
-    city/             # CityWorld (48 plots, 4 district themes, Harbor machinery, batched skyline, lighting, VFX), LivingCitySim
-    camera/           # CityCamera (isometric smooth rig)
-    ui/               # UITheme, GameHUD, InspectorPanel, ManagementPanels, FinanceChart, ToastManager, MainMenu
+    city/             # CityWorld (48 plots, 4 district themes, Harbor machinery, batched skyline, touch picking/placement, lighting, VFX), LivingCitySim
+    camera/           # CityCamera (desktop + multi-touch pan/pinch/twist isometric rig)
+    ui/               # UITheme, GameHUD, InspectorPanel, ManagementPanels, FinanceChart, ToastManager, MainMenu, MainMenuResponsive
   docs/
     PHASE_14_*.md     # Phase 14 baseline audit, bottleneck findings, MCP status, Windows build & final performance reports
-    PHASE_15_*.md     # Phase 15 architecture audit, gameplay design, economy model, save compatibility, QA & final reports
+    PHASE_15_*.md     # Consolidated Phase 15 audit, gameplay validation, cross-platform architecture, touch controls, responsive UI, Android export, performance, QA & final reports
   tests/
-    qa_verifier.gd    # Deterministic 30-test QA verification suite (Phases 10-15 economy, assets, fallbacks, ops, saves)
-    phase14_benchmark_runner.tscn # Phase 14/15 repeatable GPU benchmark, 30-test QA & visual QA harness
-    phase15_ui_visual_runner.tscn # Phase 15 7-view UI & gameplay visual QA capture runner
-    phase13_visual_runner.tscn    # Phase 13 portable visual QA & benchmark runner
+    qa_verifier.gd    # Deterministic 36-test QA verification suite (Phases 10-15 + Cross-Platform/Android)
+    phase14_benchmark_runner.tscn       # Phase 14/15 repeatable GPU benchmark, 36-test QA & visual QA harness
+    phase15_responsive_visual_runner.tscn # Consolidated Phase 15 5-aspect Portrait & Landscape UI visual QA runner
+    phase15_ui_visual_runner.tscn       # Phase 15 desktop 7-view UI visual QA runner
+    phase13_visual_runner.tscn          # Phase 13 portable visual QA & benchmark runner
   tools/
     blender/          # Master Blender source (neon_nexus_master_assets.blend, Godot-ignored via .gdignore)
 ```
@@ -107,25 +122,33 @@ Create any `.tres` resource extending `BusinessDefinition` (`res://scripts/build
 
 ---
 
-## Running & Exporting (Windows Desktop)
+## Running & Exporting (Windows Desktop & Android)
 
 1. Open `project.godot` in **Godot 4.7.2+** (or press **F5** in the Godot Editor).
 2. The game boots directly into the animated 3D Main Menu (`res://scenes/menus/main_menu.tscn`).
-3. A Windows Desktop release export preset is preconfigured in [export_presets.cfg](export_presets.cfg) targeting `builds/windows/NeonNexus.exe` (`builds/` is `.gitignore`d).
-4. **Exporting a Standalone Windows Release Build**:
-   - Ensure Godot `4.7.2.stable` Windows export templates are installed under `%APPDATA%\Godot\export_templates\4.7.2.stable\` (via **Editor -> Manage Export Templates** or the official GitHub release `.tpz`).
-   - Export via **Project -> Export -> Windows Desktop -> Export Project** or CLI (with `GODOT_MCP_RUNTIME=0` to keep headless runs off the MCP runtime channel):
-     ```powershell
-     $env:GODOT_MCP_RUNTIME='0'
-     godot --headless --path . --export-release "Windows Desktop" "builds/windows/NeonNexus.exe"
-     ```
-   - Verified standalone output: `builds/windows/NeonNexus.exe` (`104.08 MB`) + `builds/windows/NeonNexus.pck` (`1.07 MB`), tested live on Intel Iris Xe (`GL Compatibility`, `0` startup errors).
+3. Preconfigured export presets in [export_presets.cfg](export_presets.cfg) (`builds/` is `.gitignore`d, zero private keys committed):
+   - **`Windows Desktop`** -> `builds/windows/NeonNexus.exe` (**exported & verified**)
+   - **`Android (Debug APK)`** -> `builds/android/NeonNexus-debug.apk` (`arm64-v8a` + `x86_64`, **exported, `apksigner` v2+v3 verified, and tested live on Android 16 Emulator**)
+   - **`Android (Release APK)`** -> `builds/android/NeonNexus-release.apk` (release configuration prepared; supply private keystore locally)
+   - **`Android (Release AAB)`** -> `builds/android/NeonNexus-release.aab` (Google Play Gradle AAB configuration prepared; requires local `android_source.zip` template + private signing keystore)
+4. **CLI Export Commands** (set `GODOT_MCP_RUNTIME=0` for headless runs):
+   ```powershell
+   $env:GODOT_MCP_RUNTIME='0'
+   godot --headless --path . --export-release "Windows Desktop" "builds/windows/NeonNexus.exe"
+   godot --headless --path . --export-debug "Android (Debug APK)" "builds/android/NeonNexus-debug.apk"
+   ```
 
-## Performance Optimization Highlights (Phase 14)
+## Platform Support Status (Windows, Android & Future iOS)
+- **Windows PC:** Fully supported, standalone `.exe` verified, locked `60.0 FPS` on Intel Iris Xe.
+- **Android Smartphones:** Fully implemented for Portrait & Landscape (`minSdk 24`, `arm64-v8a` + `x86_64`, GL Compatibility / OpenGL ES 3.0, ETC2/ASTC). Verified live on **Android 16 (`1080x2400` / `2400x1080`) Emulator**; physical ARM64 smartphone testing and production Play Store signing remain pre-launch release steps.
+- **Future iOS Support:** Not yet built or tested (requires macOS + Xcode + Apple signing credentials); `PlatformManager` already isolates `is_ios()`, safe-area insets, sensor orientation, and touch controls for clean future expansion.
+
+## Performance Optimization Highlights (Phases 14–15)
 - **Cached Building Tier Merging**: Static tiers per `(arch_style, level)` merge into a single shared `ArrayMesh` (`5–6` surfaces vs `20–26`), preserving independent per-business colors.
 - **Single-Mesh Plot Grid & Environment Batching**: Merged 4-strip plot borders (`192 -> 48` nodes), disabled shadow casting on flat pads/frames, and MultiMesh-batched roads, markings, crosswalks, seawall trim, Harbor cranes/containers/stackers/floodlights, and district props.
-- **46.3%–50.2% Draw-Call Reduction**: Default zoom `757 -> 377–403` draw calls, Wide zoom `913–937 -> 471–488`, 24-building Wide stress `1,042 -> 546` (`53.6 -> 58.4 FPS`), with meaningful **Low / Medium / High** quality scaling and `0` reload-cycle leaks. See [docs/PHASE_14_FINAL_REPORT.md](docs/PHASE_14_FINAL_REPORT.md).
+- **46.3%–50.2% Desktop Draw-Call Reduction + Mobile Low/Med/High Presets**: Mobile Low eliminates directional shadows/bloom/fog and cuts geometry an additional `39%–51%` (`166 DC` New City, `247–369 DC` 16-building City) with `0` reload-cycle leaks and bit-for-bit economy determinism. See [docs/PHASE_15_PERFORMANCE_REPORT.md](docs/PHASE_15_PERFORMANCE_REPORT.md).
 
 ## Known Limitations
+- Physical ARM64 Android smartphone testing and production Google Play AAB signing have not yet been executed (emulator launch/rotation/save/lifecycle verified on Android 16 AVD).
 - Optional `.ico` native executable icon embedding is left blank in `export_presets.cfg` so exports succeed cleanly without requiring `rcedit`; the in-window & taskbar icon uses `res://assets/textures/neon_nexus_icon.png`.
 - If live Godot MCP Toolkit reports `ECONNREFUSED 127.0.0.1:6550` while the editor listens on `6551`, toggle the plugin or restart the Godot Editor to re-publish its port to `%APPDATA%\godot-mcp-toolkit\projects.json` (see [docs/PHASE_14_MCP_STATUS.md](docs/PHASE_14_MCP_STATUS.md)).

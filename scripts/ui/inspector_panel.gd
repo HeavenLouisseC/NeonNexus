@@ -11,10 +11,12 @@ var _content: VBoxContainer
 var _demolish_confirm_plot: String = ""
 var _dirty: bool = false
 var _dirty_timer: float = 0.0
+var _is_portrait_mode: bool = false
+var _is_touch_mode: bool = false
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(325, 0)
+	custom_minimum_size = Vector2(0, 0)
 	clip_contents = true
 	UITheme.style_panel(self, UITheme.BG_PANEL, UITheme.BORDER_GLOW, 10, 14, 12)
 	visible = false
@@ -29,6 +31,12 @@ func _ready() -> void:
 	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content.add_theme_constant_override("separation", 8)
 	_scroll.add_child(_content)
+
+	if PlatformManager != null:
+		_is_portrait_mode = PlatformManager.is_portrait()
+		_is_touch_mode = PlatformManager.is_touch_ui_mode()
+		PlatformManager.orientation_changed.connect(func(p: bool, _sz: Vector2): set_responsive_mode(p, PlatformManager.is_touch_ui_mode()))
+		PlatformManager.platform_profile_changed.connect(func(): set_responsive_mode(PlatformManager.is_portrait(), PlatformManager.is_touch_ui_mode()))
 
 	GameState.selection_changed.connect(_on_selection_changed)
 	GameState.economy_updated.connect(func(_snap: Dictionary): _dirty = true)
@@ -83,6 +91,15 @@ func _clear() -> void:
 		child.queue_free()
 
 
+func set_responsive_mode(portrait: bool, touch_ui: bool) -> void:
+	var changed: bool = (_is_portrait_mode != portrait or _is_touch_mode != touch_ui)
+	_is_portrait_mode = portrait
+	_is_touch_mode = touch_ui
+	custom_minimum_size = Vector2(0, 0) if portrait else Vector2(280, 0)
+	if changed and visible:
+		_refresh_if_visible()
+
+
 func _add_header(title: String, subtitle: String, accent: Color) -> void:
 	var hb := HBoxContainer.new()
 	hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -100,8 +117,8 @@ func _add_header(title: String, subtitle: String, accent: Color) -> void:
 	hb.add_child(tvb)
 
 	var close_btn := Button.new()
-	close_btn.text = "X"
-	close_btn.custom_minimum_size = Vector2(30, 28)
+	close_btn.text = "Close" if _is_touch_mode else "X"
+	close_btn.custom_minimum_size = Vector2(56, 44) if _is_touch_mode else Vector2(30, 28)
 	close_btn.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	UITheme.style_button(close_btn, UITheme.ROSE, false, 12)
 	close_btn.pressed.connect(func():
@@ -144,6 +161,8 @@ func _rebuild(plot_id: String, preserve_scroll: bool = false) -> void:
 		_build_purchasable_plot_inspector(plot_id, p, dinfo, dcol)
 	else:
 		_build_empty_owned_inspector(plot_id, dinfo, dcol)
+	if _is_touch_mode:
+		UITheme.apply_touch_targets_recursive(_content, 44.0, true)
 	if preserve_scroll:
 		call_deferred("_restore_scroll", prev_y)
 	else:
@@ -344,6 +363,10 @@ func _build_business_inspector(plot_id: String, district_name: String) -> void:
 		pbtn.pressed.connect(func(): GameState.set_building_pricing(plot_id, cap_ti))
 		price_row.add_child(pbtn)
 	ovb.add_child(price_row)
+	# Visible inline pricing hint (no hover tooltip required on touchscreen!)
+	var active_tip := UITheme.make_label(tier_tips[clampi(cur_tier, 0, 2)], 10, UITheme.TEXT_DIM)
+	active_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ovb.add_child(active_tip)
 	_content.add_child(ops_card)
 
 	# Financials card

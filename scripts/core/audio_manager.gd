@@ -48,6 +48,24 @@ func _ready() -> void:
 	_init_procedural_audio()
 	load_settings()
 	_update_loop_volumes()
+	if PlatformManager != null:
+		PlatformManager.app_lifecycle_paused.connect(_on_lifecycle_paused)
+		PlatformManager.app_lifecycle_resumed.connect(_on_lifecycle_resumed)
+
+
+func _on_lifecycle_paused() -> void:
+	if _music_player != null:
+		_music_player.stream_paused = true
+	if _ambient_player != null:
+		_ambient_player.stream_paused = true
+
+
+func _on_lifecycle_resumed() -> void:
+	if _music_player != null:
+		_music_player.stream_paused = false
+	if _ambient_player != null:
+		_ambient_player.stream_paused = false
+	_update_loop_volumes()
 
 
 func _load_sfx_library() -> void:
@@ -76,10 +94,26 @@ func _init_procedural_audio() -> void:
 	# Avoid audio synthesis stalls when running headless CLI checks with dummy driver
 	if DisplayServer.get_name() == "headless":
 		return
-	_music_player.stream = ProceduralAudio.build_synthwave_music_loop()
-	_ambient_player.stream = ProceduralAudio.build_city_ambient_loop()
-	_music_player.play()
-	_ambient_player.play()
+	var is_mob: bool = (PlatformManager != null and PlatformManager.is_mobile()) or OS.has_feature("android") or OS.has_feature("ios")
+	if is_mob:
+		# Defer lightweight mobile loop synthesis so Android cold start reaches the main menu rapidly
+		call_deferred("_init_mobile_loops")
+	else:
+		_music_player.stream = ProceduralAudio.build_synthwave_music_loop(false)
+		_ambient_player.stream = ProceduralAudio.build_city_ambient_loop(false)
+		_music_player.play()
+		_ambient_player.play()
+
+
+func _init_mobile_loops() -> void:
+	if _music_player == null or _ambient_player == null:
+		return
+	_music_player.stream = ProceduralAudio.build_synthwave_music_loop(true)
+	_ambient_player.stream = ProceduralAudio.build_city_ambient_loop(true)
+	_update_loop_volumes()
+	if PlatformManager == null or not PlatformManager.is_app_paused():
+		_music_player.play()
+		_ambient_player.play()
 
 
 func set_city_activity_level(level_0_to_1: float) -> void:

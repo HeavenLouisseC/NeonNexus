@@ -13,6 +13,8 @@ func _ready() -> void:
 	if _out_dir.is_empty():
 		_out_dir = ProjectSettings.globalize_path("user://screenshots/phase14")
 	DirAccess.make_dir_recursive_absolute(_out_dir)
+	if OS.get_environment("PHASE14_MOBILE") == "1" and PlatformManager != null:
+		PlatformManager.set_test_override(PlatformManager.PlatformOverride.MOBILE_ANDROID, 1)
 	call_deferred("_run")
 
 

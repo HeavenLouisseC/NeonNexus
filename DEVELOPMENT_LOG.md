@@ -251,6 +251,38 @@
 - **Performance Regression Check (`tests/phase14_benchmark_runner.tscn`, Intel Iris Xe, 1600×900)**: Zero draw-call regression across all 9 standard camera×density cells (`344/353/361` District, `377/403/403` Default, `471/484/488` Wide), `59.2 FPS` steady Default Low/Med/High, `58.5 / 57.7 FPS` 24-building stress, and `0` orphans across 3 scene reload cycles.
 - **Documentation Added**: `docs/PHASE_15_ARCHITECTURE_AUDIT.md`, `docs/PHASE_15_GAMEPLAY_DESIGN.md`, `docs/PHASE_15_ECONOMY_MODEL.md`, `docs/PHASE_15_SAVE_COMPATIBILITY.md`, `docs/PHASE_15_QA_REPORT.md`, and `docs/PHASE_15_FINAL_REPORT.md`.
 
+---
+
+## Consolidated Phase 15 — Gameplay Progression, Mobile Adaptation & Cross-Platform Release (Completed)
+- **Date**: 2026-12-08
+- **Starting Baseline**: Branch `feat/phase-15-gameplay-progression` (`2ae1f3f`), preserving all historical branches (`main` `d69518e`, Phases 10–15) and the user-owned uncommitted edit in `scripts/ui/main_menu.gd`.
+- **Consolidated Branch**: `feat/phase-15-cross-platform-expansion` (not merged to `main`).
+
+### Cross-Platform & Mobile Implementation
+1. **Shared Cross-Platform Architecture (`scripts/core/platform_manager.gd`, `project.godot`)**:
+   - Created `PlatformManager` autoload centralizing Windows/Android/iOS-ready platform detection, touchscreen/mouse capabilities, dynamic `content_scale_size` (`480x854` Portrait, `1280x720` Mobile Landscape, `1600x900` Desktop), safe-area display cutout insets, and Android OS lifecycle notifications (`pause`/`resume`/`focus`/`back`).
+   - Enabled `display/window/handheld/orientation=6` (`sensor` -> Android `FULL_USER (13)`), `input_devices/pointing/emulate_mouse_from_touch=true`, and `rendering/textures/vram_compression/import_etc2_astc=true`.
+2. **Touchscreen Camera, Selection & Placement (`scripts/camera/city_camera.gd`, `scripts/city/city_world.gd`, `scripts/core/game_main.gd`)**:
+   - Added 1-finger drag pan (`12 px` deadzone, bounded clamping), 2-finger pinch zoom (`[18, 82]`), gentle 2-finger twist orbit, and gesture-end tap guards while filtering `InputEvent.DEVICE_ID_EMULATION` so PC mouse/keyboard behavior stays untouched.
+   - Implemented hover-free touch selection, empty-space deselection, and touch preview-then-confirm construction (holographic ghost + `CONFIRM` pad highlight + HUD **Confirm Build / Cancel** banner + `250 ms` anti-double-tap guard).
+3. **Responsive Portrait & Landscape UI (`game_hud.gd`, `inspector_panel.gd`, `management_panels.gd`, `toast_manager.gd`, `ui_theme.gd`, `main_menu_responsive.gd`, `main_menu.tscn`)**:
+   - Delivered a dedicated Portrait interface (compact 2-row Top HUD, swipeable bottom navigation bar, full-width bottom-sheet Inspector mutually exclusive with full-width scrollable Management Sheets, stacked cards, `>= 44–46 px` touch targets) alongside Landscape side-by-side panels and touch camera controls.
+   - Attached non-invasive `ResponsiveAdapter` (`scripts/ui/main_menu_responsive.gd`) in `scenes/menus/main_menu.tscn` so `scripts/ui/main_menu.gd` remained 100% untouched.
+4. **Mobile Graphics Presets, Lifecycle, Audio Hardening & Atomic Saves (`city_world.gd`, `living_city_sim.gd`, `audio_manager.gd`, `procedural_audio.gd`, `economy_manager.gd`, `save_manager.gd`)**:
+   - Added Mobile Low/Med/High rendering presets cutting draw calls `-22%..-28%` and triangles `-39%..-51%` on Mobile Low while preserving bit-for-bit identical economy math.
+   - Added atomic temp-file saving (`*.tmp` verification + rename + `.bak` fallback), silent lifecycle pause autosave, `0.15 s` resume delta clamp (preventing duplicate ticks / unearned offline cash), and audio pause/resume.
+   - **Real Android Emulator Bug Fixes**: Fixed native Android `AudioTrack` `SIGSEGV` (`SEGV_ACCERR`) during looped WAV resampling by padding 16 silent trailing samples and setting `loop_end = valid_samples - 8`, deferred lightweight mobile loop synthesis for faster startup, and updated `orientation=4 -> 6` to unlock full Portrait + Landscape rotation.
+5. **Android Export & Live Android 16 Emulator Verification (`export_presets.cfg`, `docs/PHASE_15_ANDROID_EXPORT.md`)**:
+   - Installed & CRC32-verified official Godot `4.7.2-stable` Android templates (`android_debug.apk`, `android_release.apk`), configured Android Debug APK, Release APK, and Release AAB presets (zero private keys committed), and exported `builds/android/NeonNexus-debug.apk` (`55.5 MB`, `apksigner` v2+v3 verified, `arm64-v8a` + `x86_64`, zero unnecessary permissions).
+   - Installed and verified live on **Android 16 (`1080x2400` / `2400x1080`) Emulator** (`Medium_Phone_API_36.1`): launch, `New Empire`, tap-select plot, atomic save (`files/saves/empire_save.json`), live Portrait↔Landscape rotation, background/resume, and force-close/relaunch all succeeded cleanly. Physical ARM64 Android smartphone testing and production Play Store signing remain pre-launch release milestones; future iOS support is architected via `PlatformManager.is_ios()` pending macOS/Xcode tooling.
+
+### Verification Summary
+- **Automated QA (`tests/qa_verifier.gd`)**: **`36 / 36` PASS** (`0` failures, `EXIT=0`, `37 s`).
+- **Responsive Visual QA (`tests/phase15_responsive_visual_runner.tscn`)**: **`15 / 15` captures inspected** across 9:16, 9:20, 16:9, 20:9, and 1600×900 Desktop (`overflow_failures=0`).
+- **Performance & PC Regression**: Locked `60.0 FPS` at 1600×900 (`0` reload orphans), freshly re-exported `builds/windows/NeonNexus.exe` (`EXIT=0`).
+- **Documentation Added/Updated**: `docs/PHASE_15_CONSOLIDATED_AUDIT.md`, `docs/PHASE_15_GAMEPLAY_VALIDATION.md`, `docs/PHASE_15_CROSS_PLATFORM_ARCHITECTURE.md`, `docs/PHASE_15_TOUCH_CONTROLS.md`, `docs/PHASE_15_RESPONSIVE_UI.md`, `docs/PHASE_15_ANDROID_EXPORT.md`, `docs/PHASE_15_PERFORMANCE_REPORT.md`, `docs/PHASE_15_QA_REPORT.md`, `docs/PHASE_15_FINAL_REPORT.md`, plus `README.md`, `ROADMAP.md`, and `DEVELOPMENT_LOG.md`.
+
+
 
 
 
