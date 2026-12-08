@@ -1,0 +1,11 @@
+[gd_scene format=3 uid="uid://djctu1j4iy64r"]
+
+[ext_resource type="Script" uid="uid://dmt4xxv87sppi" path="res://scripts/ui/main_menu.gd" id="1_ovrgc"]
+[ext_resource type="Script" uid="uid://bkqbqr3we5ejm" path="res://scripts/city/city_world.gd" id="2_2o76q"]
+
+[node name="MainMenu" type="Node3D" unique_id=137544010]
+script = ExtResource("1_ovrgc")
+
+[node name="BackdropCity" type="Node3D" parent="." unique_id=1777809127]
+script = ExtResource("2_2o76q")
+demo_city_mode = true
