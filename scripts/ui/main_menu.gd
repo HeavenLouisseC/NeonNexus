@@ -330,7 +330,7 @@ func _open_credits_modal() -> void:
 		"CREDITS:",
 		"  NEON NEXUS: BILLIONAIRE CITY",
 		"  Built with Godot 4.7 & Godot MCP Toolkit by NPGameDev",
-		"  100% Procedural Low-Poly 3D Architecture & Synthesized SFX",
+		"  100% Procedural Low-Poly 3D Architecture & Synthesized SFX"
 	]
 	for line in lines:
 		var is_hdr: bool = line.ends_with(":")
